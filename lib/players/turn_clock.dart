@@ -4,6 +4,21 @@ import 'package:clock/clock.dart';
 
 import '../qianjiang_510k.dart';
 
+const scoreNoticeDuration = Duration(milliseconds: 1800);
+const autoPassDuration = Duration(seconds: 5);
+
+bool hasNoReply(GameView view) =>
+    view.phase == Phase.playing &&
+    view.turn == view.player &&
+    view.table.isNotEmpty &&
+    suggestions(view).isEmpty;
+
+/// The first lead of a deal has no preceding score animation.
+Duration computerWait(GameView view, Duration thinkTime) =>
+    view.freeLead && view.trick > 1
+    ? scoreNoticeDuration + thinkTime
+    : thinkTime;
+
 /// No strategy or hand search on timeout. Following a play always allows passing.
 List<int>? timeoutMove(GameView view) {
   if (!view.freeLead) return null;
@@ -20,8 +35,10 @@ class TurnClock {
   Timer? _alarm;
   void Function()? _onTimeout;
 
-  Duration get remaining {
-    final left = _limit - _watch.elapsed;
+  Duration get remaining => remainingFor(_limit);
+
+  Duration remainingFor(Duration limit) {
+    final left = limit - _watch.elapsed;
     return left.isNegative ? Duration.zero : left;
   }
 

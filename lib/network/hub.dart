@@ -41,7 +41,17 @@ class GameHub {
     if (ws == null) return;
     _send(ws, {
       ...room.snapshot(name),
-      if (room.stage == 'table') 'turnMs': _clock.remaining.inMilliseconds,
+      if (room.stage == 'table') ...{
+        // Other seats must not learn that this player has no legal reply.
+        if (_autoPassPlayer == name) 'autoPass': true,
+        'turnMs':
+            (_autoPassPlayer == name
+                    ? _clock.remaining
+                    : _clock.remainingFor(
+                        Duration(seconds: room.rules.turnSeconds),
+                      ))
+                .inMilliseconds,
+      },
       'sync': _syncing.contains(name),
       if (_sentRoster[ws] != room.rosterRevision) 'avatars': room.avatars,
     });
@@ -50,6 +60,7 @@ class GameHub {
 
   final _clock = TurnClock();
   int _timedTurn = -1;
+  String? _autoPassPlayer;
   Timer? _computerTimer;
   Timer? _swapTimer;
   int? _pendingSwap;
@@ -74,8 +85,11 @@ class GameHub {
       final turn = room.turnNumber;
       if (_timedTurn != turn) {
         _timedTurn = turn;
+        _autoPassPlayer = room.autoPassPlayer;
         _clock.reset(
-          Duration(seconds: room.rules.turnSeconds),
+          _autoPassPlayer == null
+              ? Duration(seconds: room.rules.turnSeconds)
+              : autoPassDuration,
           onTimeout: () {
             if (!_closed && room.actTimeout(turn)) _broadcast();
           },
@@ -88,7 +102,7 @@ class GameHub {
     _computerTimer?.cancel();
     if (room.computerTurn) {
       final expected = room.revision;
-      _computerTimer = Timer(room.computers.delay, () {
+      _computerTimer = Timer(_clock.remainingFor(room.computerWaitTime), () {
         if (!_closed && room.actComputer(expected)) _broadcast();
       });
     }

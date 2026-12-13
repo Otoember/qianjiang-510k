@@ -90,6 +90,8 @@ function updateClock(){
  const paused=state.sync||state.offline.length>0;
  const seconds=Math.max(0,Math.ceil((paused?state.turnMs:turnEnd-performance.now())/1000));
  el.textContent=(paused?'暂停 ':'剩余 ')+seconds+' 秒';
+ const prompt=document.getElementById('passPrompt');
+ if(prompt)prompt.textContent='无牌可接 · '+seconds+' 秒后自动过牌';
  el.style.color=!paused&&seconds<=5?'#ff8874':'#ffda91';
 }
 setInterval(updateClock,200);
@@ -200,7 +202,10 @@ function draw(){
  const my=v.turn===name;const row=write('div','',app,'actions');
  player(name,row,last?.by===name?'played':'').append(' · '+team(i)+'　'+(my?'轮到你':v.turn+' 出牌'));
  if(v.hand.length===1||v.hand.length===2)write('span','⚠ 仅剩 '+v.hand.length+' 张',row,'alert'+(v.hand.length===1?' one':''));
- if(confirmPass){
+ if(my&&s.autoPass){
+  btn('过牌',row,()=>send('pass'),'pass');
+  write('strong','',row).id='passPrompt';updateClock();
+ }else if(confirmPass){
   write('strong','已选 '+pick.size+' 张，仍要过牌？',row);
   btn('确认过牌',row,()=>send('pass'),'caution');
   btn('继续选牌',row,()=>{confirmPass=false;draw()});

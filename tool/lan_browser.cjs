@@ -56,6 +56,12 @@ async function run() {
         await waiting.locator('.hand .card').first().tap();
         assert.equal(await waiting.locator('.hand .chosen').count(),1);
       }
+      if(await p.locator('#passPrompt').isVisible()){
+        assert.match(await p.locator('#passPrompt').innerText(),/无牌可接 · \d 秒后自动过牌/);
+        await button(p,'过牌').tap();
+        moves++;
+        continue;
+      }
       await button(p,'提示').tap();
       if(!passChecked && await button(p,'过牌').isEnabled() && await button(p,'出牌').isEnabled()){
         const count=await p.locator('.hand .chosen').count();
@@ -69,7 +75,7 @@ async function run() {
       if(waiting){
         await waiting.locator('.actions').getByText(message.value+' 出牌').waitFor({state:'hidden'});
         assert.equal(await waiting.locator('.hand .card').first().evaluate(c=>c.classList.contains('chosen')),true);
-        await button(waiting,'清除').tap();
+        if(await button(waiting,'清除').isVisible())await button(waiting,'清除').tap();
         console.log('Waiting guest kept the preselected card after another player moved');
       }
       moves++;

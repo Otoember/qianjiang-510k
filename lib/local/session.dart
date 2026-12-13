@@ -125,16 +125,24 @@ class LocalSession extends ChangeNotifier {
 
   final _clock = TurnClock();
   bool _awaitingReveal = false;
+  bool _autoPass = false;
+  bool get autoPassing =>
+      scene == Scene.table && _autoPass && myMove && !covered;
   bool get awaitingReveal => !online && _awaitingReveal;
-  int get remainingMs => _clock.remaining.inMilliseconds;
+  int get remainingMs =>
+      (!online && covered && _autoPass
+              ? _clock.remainingFor(Duration(seconds: rules.turnSeconds))
+              : _clock.remaining)
+          .inMilliseconds;
 
   void _newTurn() {
     _awaitingReveal = scene == Scene.table && !solo && !botTurn;
+    _autoPass = scene == Scene.table && !botTurn && hasNoReply(view);
     _clock.reset(
-      Duration(seconds: rules.turnSeconds),
+      _autoPass ? autoPassDuration : Duration(seconds: rules.turnSeconds),
       onTimeout: () {
         if (_background || online || scene != Scene.table) return;
-        _applyLocal(timeoutMove(_match!.viewFor(turn)), timedOut: true);
+        _applyLocal(timeoutMove(_match!.viewFor(turn)), timedOut: !_autoPass);
       },
     );
     _schedule();
@@ -150,7 +158,8 @@ class LocalSession extends ChangeNotifier {
     _clock.resume();
     if (!botTurn) return;
     final id = turn;
-    _botTimer = Timer(computers.delay, () {
+    final wait = computerWait(view, computers.delay);
+    _botTimer = Timer(_clock.remainingFor(wait), () {
       if (_background || !botTurn || turn != id) return;
       final decision = chooseMove(_match!.viewFor(id), computers.levels[id]!);
       _applyLocal(decision);
@@ -375,6 +384,7 @@ class LocalSession extends ChangeNotifier {
     winFlash = m['flash'];
     lastPlay = m['last'] == null ? null : Wire.readPlay(m['last']);
     _remote = state;
+    _autoPass = m['autoPass'] == true;
     _clock.reset(Duration(milliseconds: m['turnMs'] ?? 0));
     if (scene == Scene.table && state?.phase == Phase.playing) _clock.resume();
     _entries = [for (final e in m['ledger'] ?? []) Wire.readEntry(e)];

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../local/session.dart';
+import '../players/turn_clock.dart';
 import '../qianjiang_510k.dart';
 import 'cards.dart';
 import 'console.dart';
@@ -147,7 +148,7 @@ class _GameTableState extends State<GameTable> {
                         child: IgnorePointer(
                           child: TweenAnimationBuilder<double>(
                             tween: Tween(begin: 0, end: 1),
-                            duration: const Duration(milliseconds: 1800),
+                            duration: scoreNoticeDuration,
                             onEnd: () {
                               if (recent == award) {
                                 setState(() {
@@ -279,7 +280,8 @@ class _FinishNotice extends StatelessWidget {
 }
 
 class _TurnTime extends StatefulWidget {
-  const _TurnTime(this.session);
+  const _TurnTime(this.session, {this.passPrompt = false});
+  final bool passPrompt;
   final LocalSession session;
   @override
   State<_TurnTime> createState() => _TurnTimeState();
@@ -320,6 +322,33 @@ class _TurnTimeState extends State<_TurnTime> {
   Widget build(BuildContext context) {
     final s = widget.session;
     final seconds = (s.remainingMs + 999) ~/ 1000;
+    if (widget.passPrompt) {
+      return Semantics(
+        liveRegion: true,
+        child: Container(
+          height: 39,
+          alignment: Alignment.center,
+          decoration: panel(
+            color: const Color(0xff45321c),
+            border: gold,
+            radius: 12,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.timer_outlined, size: 18, color: gold),
+              const SizedBox(width: 6),
+              label(
+                '无牌可接 · $seconds 秒后自动过牌',
+                size: 16,
+                bold: true,
+                color: gold,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final waiting = s.paused || s.awaitingReveal;
     final tint = waiting
         ? muted
@@ -870,6 +899,8 @@ class _HandState extends State<_Hand> {
         (v.freeLead || play.beats(v.table.last.play, v.rules));
     final description = !s.myMove
         ? '等待 ${v.turn} 出牌'
+        : s.autoPassing
+        ? '可直接过牌'
         : pick.isEmpty
         ? (v.freeLead ? '请选择出牌' : '跟牌或过牌')
         : play == null
@@ -952,7 +983,17 @@ class _HandState extends State<_Hand> {
                 diameter: 36,
               ),
               const SizedBox(width: 12),
-              if (confirmingPass) ...[
+              if (s.autoPassing) ...[
+                Command(
+                  '过牌',
+                  () => s.act(null),
+                  tone: Tone.teal,
+                  width: 74,
+                  height: 39,
+                ),
+                const SizedBox(width: 15),
+                SizedBox(width: 297, child: _TurnTime(s, passPrompt: true)),
+              ] else if (confirmingPass) ...[
                 SizedBox(
                   width: 125,
                   child: label(

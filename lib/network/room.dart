@@ -116,11 +116,21 @@ class LanRoom {
       stage == 'table' && offline.isEmpty && _game?.phase == Phase.playing;
   bool get computerTurn => playing && computers.contains(_game?.turn);
 
+  String? get autoPassPlayer {
+    if (!playing || computerTurn) return null;
+    final id = _game!.turn!;
+    return hasNoReply(_game!.viewFor(id)) ? id : null;
+  }
+
+  Duration get computerWaitTime =>
+      computerWait(_game!.viewFor(_game!.turn!), computers.delay);
+
   bool actTimeout(int expectedTurn) {
     if (!playing || turnNumber != expectedTurn) return false;
     final id = _game!.turn!;
+    final autoPass = autoPassPlayer == id;
     _move(id, timeoutMove(_game!.viewFor(id)));
-    notice = '超时 · $notice';
+    if (!autoPass) notice = '超时 · $notice';
     revision++;
     return true;
   }
