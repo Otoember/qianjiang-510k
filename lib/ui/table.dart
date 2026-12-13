@@ -7,20 +7,52 @@ import 'console.dart';
 import 'info.dart';
 import 'kit.dart';
 import 'lan.dart';
+import 'result.dart';
 
 Future<void> quitTable(BuildContext c, LocalSession s) =>
     s.online ? leaveNetwork(c, s) : leaveLocal(c, s);
 
-class GameTable extends StatelessWidget {
+class GameTable extends StatefulWidget {
   const GameTable(this.s, {super.key});
   final LocalSession s;
   @override
+  State<GameTable> createState() => _GameTableState();
+}
+
+class _GameTableState extends State<GameTable> {
+  LocalSession get s => widget.s;
+  late GameView previousView;
+  String? finisher;
+
+  @override
+  void initState() {
+    super.initState();
+    previousView = s.view;
+  }
+
+  @override
+  void didUpdateWidget(GameTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final v = s.view;
+    if (oldWidget.s != s || previousView.game != v.game || v.table.isNotEmpty) {
+      finisher = null;
+    } else if (v.finishOrder.length > previousView.finishOrder.length) {
+      finisher = v.finishOrder.last;
+    }
+    previousView = v;
+  }
+
+  @override
   Widget build(BuildContext c) {
+    final finished = finisher;
+    final result = s.scene == Scene.result;
+    if (result && finished == null) return Settlement(s);
     final v = s.view;
     final index = v.seats.indexOf(v.player);
     String id(int offset) => v.seats[(index + offset) % 4];
     final previous = v.freeLead && s.covered && s.lastPlay != null;
     final last = previous ? s.lastPlay : v.table.lastOrNull;
+    final highlight = finished ?? last?.player;
     return Column(
       children: [
         SizedBox(
@@ -71,7 +103,7 @@ class GameTable extends StatelessWidget {
                   ),
                 ),
               ),
-              _Seat(s, v, id(2), last?.player == id(2), wide: true),
+              _Seat(s, v, id(2), highlight == id(2), wide: true),
               Expanded(
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
@@ -122,7 +154,7 @@ class GameTable extends StatelessWidget {
         Expanded(
           child: Row(
             children: [
-              _Seat(s, v, id(1), last?.player == id(1)),
+              _Seat(s, v, id(1), highlight == id(1)),
               const SizedBox(width: 7),
               Expanded(
                 child: Stack(
@@ -132,18 +164,42 @@ class GameTable extends StatelessWidget {
                       size: Size.square(138),
                       painter: Medallion(),
                     ),
-                    Positioned.fill(child: _Trick(s, v, last, previous)),
+                    Positioned.fill(
+                      child: finished == null
+                          ? _Trick(s, v, last, previous)
+                          : TweenAnimationBuilder<double>(
+                              key: ValueKey((v.game, finished)),
+                              tween: Tween(begin: 0, end: 1),
+                              duration: const Duration(milliseconds: 1800),
+                              onEnd: () => setState(() => finisher = null),
+                              builder: (_, t, child) => Opacity(
+                                opacity: ((1 - t) * 8).clamp(0, 1),
+                                child: child,
+                              ),
+                              child: _FinishNotice(s, v, finished),
+                            ),
+                    ),
                   ],
                 ),
               ),
               const SizedBox(width: 7),
-              _Seat(s, v, id(3), last?.player == id(3)),
+              _Seat(s, v, id(3), highlight == id(3)),
             ],
           ),
         ),
         SizedBox(
           height: 172,
-          child: s.botTurn && !s.solo
+          child: result
+              ? Center(
+                  child: _Seat(
+                    s,
+                    v,
+                    v.player,
+                    finished == v.player,
+                    wide: true,
+                  ),
+                )
+              : s.botTurn && !s.solo
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -162,6 +218,57 @@ class GameTable extends StatelessWidget {
               : s.covered
               ? _Handoff(s, v)
               : _Hand(s, v, key: ValueKey((s, v.game, v.player))),
+        ),
+      ],
+    );
+  }
+}
+
+class _FinishNotice extends StatelessWidget {
+  const _FinishNotice(this.s, this.v, this.id);
+  final LocalSession s;
+  final GameView v;
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    final side = (v.seats.indexOf(id) - v.seats.indexOf(v.player)) % 4;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 284,
+          margin: const EdgeInsets.symmetric(horizontal: 50),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: panel(radius: 18, color: deep, border: gold),
+          child: Row(
+            children: [
+              Portrait(s.face(id), d: 46),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    label('$id 已走完', color: gold, size: 22, bold: true),
+                    label('第 ${v.finishOrder.length} 名', size: 16),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Align(
+          alignment: const [
+            Alignment.bottomCenter,
+            Alignment.centerLeft,
+            Alignment.topCenter,
+            Alignment.centerRight,
+          ][side],
+          child: RotatedBox(
+            key: ValueKey('finish-direction-$side'),
+            quarterTurns: const [1, 2, 3, 0][side],
+            child: const CustomPaint(size: Size(42, 32), painter: _Pointer()),
+          ),
         ),
       ],
     );
@@ -521,7 +628,10 @@ class _Seat extends StatelessWidget {
         : active
         ? const Color(0xff74ffcc)
         : line;
-    final status = n == 0
+    final discarded = n == 0 && !v.finishOrder.contains(id);
+    final status = discarded
+        ? '本局结束'
+        : n == 0
         ? '第 ${v.finishOrder.indexOf(id) + 1} 名'
         : active
         ? '轮到出牌'
@@ -541,7 +651,16 @@ class _Seat extends StatelessWidget {
     );
     final count = warning
         ? _Warning(n)
-        : label(n == 0 ? '已走完' : '剩 $n 张', size: 15, color: paper, bold: true);
+        : label(
+            discarded
+                ? '未走完'
+                : n == 0
+                ? '已走完'
+                : '剩 $n 张',
+            size: 15,
+            color: paper,
+            bold: true,
+          );
     final hint = label(
       status,
       color: played

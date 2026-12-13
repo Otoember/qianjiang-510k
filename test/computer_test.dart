@@ -157,6 +157,7 @@ void main() {
     await press(t, '开始游戏');
     var i = 0;
     while (s.scene == Scene.table) {
+      final count = s.view.finishOrder.length;
       expect(++i, lessThan(433));
       expect(s.view.player, s.host);
       if (s.botTurn) {
@@ -169,6 +170,13 @@ void main() {
         expect(s.covered, isFalse);
         s.act(chooseMove(s.view, Difficulty.normal));
         await t.pump();
+      }
+      final v = s.view;
+      if (v.finishOrder.length > count) {
+        final id = v.finishOrder.last;
+        final side = (v.seats.indexOf(id) - v.seats.indexOf(v.player)) % 4;
+        expect(find.text('$id 已走完'), findsOneWidget);
+        expect(find.byKey(ValueKey('finish-direction-$side')), findsOneWidget);
       }
     }
     await t.pumpAndSettle();

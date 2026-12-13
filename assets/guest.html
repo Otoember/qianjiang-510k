@@ -31,6 +31,8 @@ header>div{width:30%;font-size:13px}.field{flex:1;display:grid;grid-template-col
 .played{font-size:14px;background:#ffdf96;gap:4px;padding:2px 8px;margin:0}
 .played .portrait{width:20px;height:20px}
 .trick{position:relative;padding:0 28px}
+.finish{color:#ffda91;font-size:clamp(15px,2.6vw,23px);font-weight:bold}
+.finish .played{font:inherit;color:inherit;padding:5px 12px;border:2px solid #ffda91;border-radius:14px;background:#051e23}
 .trick::after{position:absolute;font-size:30px;line-height:1;color:#ffdb96;font-weight:bold;text-shadow:0 0 7px #fa9947}
 .d1::after{content:'❮';left:1px;top:28%}.d3::after{content:'❯';right:1px;top:28%}
 .d2::after{content:'▲';top:-22px;left:48%;font-size:20px}.d0::after{content:'▼';bottom:-20px;left:48%;font-size:20px}
@@ -81,6 +83,7 @@ function login(msg){
 }
 function send(op,data={}){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({op,seq:++seq,epoch:state.epoch,revision:state.revision,...data}))}
 let turnEnd=0,confirmPass=false;
+let finisher=null,finishTimer;
 function updateClock(){
  const el=document.getElementById('turnClock');
  if(!el||!state)return;
@@ -102,6 +105,12 @@ function connect(){
  turnEnd=performance.now()+(m.turnMs||0);
  if(state&&state.revision===m.revision&&!m.sync)return;
  const prev=state?.view, next=m.view;
+ if(!prev||!next||state.match!==m.match||prev.game!==next.game||m.stage==='room'||next.table.length){
+  clearTimeout(finishTimer);finisher=null;
+ }else if(next.order.length>prev.order.length){
+  clearTimeout(finishTimer);finisher=next.order[next.order.length-1];
+  finishTimer=setTimeout(()=>{finisher=null;if(!stop&&ws===sock&&sock.readyState===1)draw()},1800);
+ }
  if(!prev||!next||m.stage!=='table'||state.match!==m.match||prev.game!==next.game||
     prev.hand.length!==next.hand.length||(prev.turn===name&&next.turn!==name))pick.clear();
  hint=0;confirmPass=false;
@@ -160,7 +169,7 @@ function draw(){
  if(request||s.swapNote)write('div',request?'其他玩家正在申请换座':s.swapNote,p);
  const ready=s.ready.includes(name);btn(ready?'取消准备':'准备',p,()=>send('ready',{value:!ready}),'hot');
  if(!v)btn('离座',p,()=>send('leave'));write('small',' 等待房主开局',p);return}
- if(s.stage==='result'){
+ if(s.stage==='result'&&!finisher){
  const p=write('div','',app,'panel'),out={teamA:'甲队胜',teamB:'乙队胜',draw:'平局'};
  write('h2','第 '+v.game+' 局 · '+out[v.result],p);
  v.scores.forEach((x,j)=>{write('h3',team(j)+'　'+x.total+' 分　累计 '+x.sum,p);write('p','抓分 '+x.grab+'　喜钱 '+x.bomb+'　走牌 '+x.finish,p)});
@@ -168,17 +177,25 @@ function draw(){
  write('strong',v.matchResult?'比赛结束 · '+out[v.matchResult]:'等待房主安排下一局',p);return}
  app.className='table';
  function seat(j,parent){
- const n=s.seats[j],count=v.remaining[n],a=player(n,parent,'seat'+(n===v.turn?' on':'')+(last?.by===n?' owner':''));
+ const n=s.seats[j],count=v.remaining[n],a=player(n,parent,'seat'+(n===v.turn?' on':'')+((finisher||last?.by)===n?' owner':''));
  a.append(' · '+team(j));
+ if(s.stage==='result'){write('div',v.order.includes(n)?'已走完':'未走完',a);return}
  write('div',count===0?'已走完':(count<=2?'⚠ 仅剩 ':'剩 ')+count+' 张'+(v.passed.includes(n)?' · 已过牌':n===v.turn?' · 出牌中':''),a,count>0&&count<=2?'alert'+(count===1?' one':''):'')}
  const last=v.table[v.table.length-1];
  const top=write('header','',app,'flex');write('div',v.scores.map((x,j)=>team(j)+' '+x.total).join('　'),top);seat(at(2),top);
  const info=write('div','第 '+v.game+' 局 · 第 '+v.trick+' 轮',top);
  const countdown=write('strong','',info);countdown.id='turnClock';countdown.style.cssText='display:block;font-size:18px';updateClock();
  const field=write('div','',app,'field');seat(at(1),field);
- const mid=write('div','',field);write('b','桌面 '+v.pending+' 分',mid);
+ const mid=write('div','',field);
+ if(finisher){
+  mid.className='trick finish d'+((s.seats.indexOf(finisher)-i+4)%4);
+  player(finisher,mid,'played').append(' 已走完 · 第 '+v.order.length+' 名');
+ }else{
+ write('b','桌面 '+v.pending+' 分',mid);
  if(last){mid.className='trick d'+((s.seats.indexOf(last.by)-i+4)%4);const cards=write('div','',mid,'cards');last.ids.forEach(x=>card(x,cards));player(last.by,mid,'played').append(' 出牌')}else write('h3','自由出牌',mid);
+ }
  seat(at(3),field);write('small',s.notice,app);
+ if(s.stage==='result'){seat(i,app);return}
  if(paused||s.sync){write('h3','已暂停 · 等待 '+s.offline.join('、')+' 重连');return}
  const my=v.turn===name;const row=write('div','',app,'actions');
  player(name,row,last?.by===name?'played':'').append(' · '+team(i)+'　'+(my?'轮到你':v.turn+' 出牌'));

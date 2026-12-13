@@ -7,7 +7,6 @@ import 'local/session.dart';
 import 'ui/hall.dart';
 import 'ui/kit.dart';
 import 'ui/lan.dart';
-import 'ui/result.dart';
 import 'ui/room.dart';
 import 'ui/table.dart';
 
@@ -115,8 +114,7 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
       final page = switch (s.scene) {
         Scene.hall => Hall(s),
         Scene.room => Room(s),
-        Scene.table => GameTable(s),
-        Scene.result => Settlement(s),
+        Scene.table || Scene.result => GameTable(s),
       };
       return PopScope(
         canPop: s.scene == Scene.hall,
