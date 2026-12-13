@@ -8,6 +8,7 @@ import 'info.dart';
 import 'kit.dart';
 import 'lan.dart';
 import 'result.dart';
+import 'table_score.dart';
 
 Future<void> quitTable(BuildContext c, LocalSession s) =>
     s.online ? leaveNetwork(c, s) : leaveLocal(c, s);
@@ -23,6 +24,7 @@ class _GameTableState extends State<GameTable> {
   LocalSession get s => widget.s;
   late GameView previousView;
   String? finisher;
+  RoundScore? recent;
 
   @override
   void initState() {
@@ -34,10 +36,19 @@ class _GameTableState extends State<GameTable> {
   void didUpdateWidget(GameTable oldWidget) {
     super.didUpdateWidget(oldWidget);
     final v = s.view;
-    if (oldWidget.s != s || previousView.game != v.game || v.table.isNotEmpty) {
+    if (oldWidget.s != s || previousView.game != v.game) {
+      recent = null;
       finisher = null;
-    } else if (v.finishOrder.length > previousView.finishOrder.length) {
-      finisher = v.finishOrder.last;
+    } else if (v.trick != previousView.trick ||
+        (previousView.gameOutcome == null && v.gameOutcome != null)) {
+      recent = RoundScore.closed(previousView, v, s.ledger);
+      finisher =
+          v.finishOrder.length > previousView.finishOrder.length &&
+              v.table.isEmpty
+          ? v.finishOrder.last
+          : null;
+    } else if (v.table.isNotEmpty) {
+      finisher = null;
     }
     previousView = v;
   }
@@ -45,6 +56,7 @@ class _GameTableState extends State<GameTable> {
   @override
   Widget build(BuildContext c) {
     final finished = finisher;
+    final award = recent;
     final result = s.scene == Scene.result;
     if (result && finished == null) return Settlement(s);
     final v = s.view;
@@ -52,57 +64,15 @@ class _GameTableState extends State<GameTable> {
     String id(int offset) => v.seats[(index + offset) % 4];
     final previous = v.freeLead && s.covered && s.lastPlay != null;
     final last = previous ? s.lastPlay : v.table.lastOrNull;
-    final highlight = finished ?? last?.player;
+    final showAward = award != null && v.table.isEmpty;
+    final highlight = finished ?? (showAward ? award.player : last?.player);
     return Column(
       children: [
         SizedBox(
           height: 60,
           child: Row(
             children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => bill(c, s),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      width: 224,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 5,
-                        horizontal: 10,
-                      ),
-                      decoration: panel(radius: 12, color: deep),
-                      child: Row(
-                        children: [
-                          for (final t in Team.values)
-                            Expanded(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  label(
-                                    '${t.label}  ${v.scores[t]!.totalScore}',
-                                    bold: true,
-                                    size: 16,
-                                    color: t == Team.a ? mint : gold,
-                                  ),
-                                  label(
-                                    '累计 ${v.cumulativeScores[t]! + v.scores[t]!.totalScore}',
-                                    color: muted,
-                                    size: 12,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          const Icon(
-                            Icons.receipt_long_outlined,
-                            color: gold,
-                            size: 19,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              Expanded(child: TableScoreboard(v, award, () => bill(c, s))),
               _Seat(s, v, id(2), highlight == id(2), wide: true),
               Expanded(
                 child: Row(
@@ -119,7 +89,10 @@ class _GameTableState extends State<GameTable> {
                           mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            _TurnTime(s),
+                            if (result)
+                              label('本局结束', color: gold, bold: true, size: 18)
+                            else
+                              _TurnTime(s),
                             label(
                               '第 ${v.game} 局 · ${v.trick} 轮 · ${s.direction}',
                               size: 12,
@@ -164,21 +137,45 @@ class _GameTableState extends State<GameTable> {
                       size: Size.square(138),
                       painter: Medallion(),
                     ),
-                    Positioned.fill(
-                      child: finished == null
-                          ? _Trick(s, v, last, previous)
-                          : TweenAnimationBuilder<double>(
-                              key: ValueKey((v.game, finished)),
-                              tween: Tween(begin: 0, end: 1),
-                              duration: const Duration(milliseconds: 1800),
-                              onEnd: () => setState(() => finisher = null),
-                              builder: (_, t, child) => Opacity(
-                                opacity: ((1 - t) * 8).clamp(0, 1),
+                    if (!showAward)
+                      Positioned.fill(
+                        child: _Trick(s, v, last, previous, award),
+                      ),
+                    if (award != null)
+                      Positioned.fill(
+                        key: ValueKey((v.game, award.trick)),
+                        child: IgnorePointer(
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween(begin: 0, end: 1),
+                            duration: const Duration(milliseconds: 1800),
+                            onEnd: () {
+                              if (recent == award) {
+                                setState(() {
+                                  recent = null;
+                                  finisher = null;
+                                });
+                              }
+                            },
+                            builder: (_, t, child) => Opacity(
+                              opacity: ((1 - t) * 8).clamp(0, 1),
+                              child: Transform.scale(
+                                scale:
+                                    .91 +
+                                    .09 *
+                                        Curves.easeOutCubic.transform(
+                                          (t * 9).clamp(0, 1),
+                                        ),
                                 child: child,
                               ),
-                              child: _FinishNotice(s, v, finished),
                             ),
-                    ),
+                            child: !showAward
+                                ? const SizedBox.shrink()
+                                : finished == null
+                                ? RoundNotice(award)
+                                : _FinishNotice(s, v, finished, award),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -225,7 +222,8 @@ class _GameTableState extends State<GameTable> {
 }
 
 class _FinishNotice extends StatelessWidget {
-  const _FinishNotice(this.s, this.v, this.id);
+  const _FinishNotice(this.s, this.v, this.id, this.award);
+  final RoundScore award;
   final LocalSession s;
   final GameView v;
   final String id;
@@ -237,7 +235,7 @@ class _FinishNotice extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         Container(
-          width: 284,
+          width: 310,
           margin: const EdgeInsets.symmetric(horizontal: 50),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: panel(radius: 18, color: deep, border: gold),
@@ -250,7 +248,12 @@ class _FinishNotice extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     label('$id 已走完', color: gold, size: 22, bold: true),
-                    label('第 ${v.finishOrder.length} 名', size: 16),
+                    label(
+                      '第 ${v.finishOrder.length} 名  ·  ${award.team.label} 抓分 ${award.amount}',
+                      size: 16,
+                      color: award.color,
+                      bold: true,
+                    ),
                   ],
                 ),
               ),
@@ -342,7 +345,8 @@ class _TurnTimeState extends State<_TurnTime> {
 }
 
 class _Trick extends StatelessWidget {
-  const _Trick(this.s, this.v, this.last, this.previous);
+  const _Trick(this.s, this.v, this.last, this.previous, this.recent);
+  final RoundScore? recent;
   final LocalSession s;
   final GameView v;
   final TablePlay? last;
@@ -351,11 +355,7 @@ class _Trick extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final play = last;
-    final score = Container(
-      padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 12),
-      decoration: panel(radius: 20, color: const Color(0xd3082b2d)),
-      child: label('桌面分  ${v.pendingScore}', bold: true, color: gold, size: 15),
-    );
+    final score = PotScore(v.pendingScore, recent: recent);
     if (play == null) {
       return Column(
         mainAxisAlignment: MainAxisAlignment.center,

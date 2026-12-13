@@ -6,12 +6,14 @@
 
 [房间](docs/previews/room.png) · [管理员设置](docs/previews/admin.png) · [玩法设置](docs/previews/console.png) · [换人交接](docs/previews/handoff.png) · [双排手牌](docs/previews/large.png) · [结算](docs/previews/result.png)
 
-![横屏牌桌](docs/previews/windows-046/table.png)
+![收牌时的得分提示](docs/previews/windows-047/round.png)
 
-## Windows 0.4.6 试用版
+[查看积分明细](docs/previews/windows-047/scores.png)
 
-- Windows x64 解压 `dist/510K-Windows-x64.zip`，保留 data 和所有 DLL，双击 `qianjiang_510k.exe`。本机桌面快捷方式仍指向这个目录。
-- Android ARM64 的 0.4.4 已在小米 14 Ultra（Android 16）上验证安装和启动。0.4.5 试用包含预选修复，尚未验证真机安装。0.4.6 本次仅发布 Windows 版。原生 iOS 需 Mac 和 Xcode 构建。
+## Windows 0.4.7 开发版
+
+- Windows x64 在本地发布目录 `dist/510K-Windows-x64/` 运行 `qianjiang_510k.exe`，也可用已有桌面快捷方式。本次仅更新开发版目录，旧版压缩包未更新。仓库只提供源码和预览，构建环境见下文。
+- Android ARM64 的 0.4.4 已在小米 14 Ultra（Android 16）上验证安装和启动。0.4.5 试用包含预选修复，尚未验证真机安装。0.4.7 本次只构建 Windows 版。原生 iOS 需 Mac 和 Xcode 构建。
 - 参加联机的好友请使用同一版本。用手机浏览器扫房主的二维码也能参加同一 Wi-Fi 下的游戏。
 
 ## 选一种方式开局
@@ -42,7 +44,7 @@
 
 每次轮到玩家默认有 30 秒。房主开局前点「玩法设置 → 出牌限时（秒）」，填写 5 到 300 的整数并保存。新房间会沿用设置。右上角倒计时最后 5 秒变红。超时自动过牌，必须先出时自动出最小的一张。联机断线暂停，恢复后继续倒计时。多人共用设备时，点「查看手牌」才开始计时。
 
-金色箭头指向刚出牌的座位，绿色亮框表示轮到谁出牌。AI 头像带橙色角标，剩两张亮橙色，剩一张亮红色。点手牌选中或取消，连续点「提示」切换出法。左上角比分可看明细。结算后可查看走牌顺序、抓分、喜钱和累计分。本机保留最近 100 局的战绩。
+金色箭头指向刚出牌的座位，绿色亮框表示轮到谁出牌。AI 头像带橙色角标，剩两张亮橙色，剩一张亮红色。点手牌选中或取消，连续点「提示」切换出法。左上角并排显示两队比分。单局可直接看抓分和喜钱，多局可看累计分。点比分可查看两队分项和逐轮得分记录。收牌时，桌面中央显示收牌人、队伍和抓分，零分轮也会提示。下一手提前打出时，上一轮分数缩至桌面分旁。结算后可查看走牌顺序、抓分、喜钱和累计分。本机保留最近 100 局的战绩。
 
 [编辑资料](docs/previews/windows-046/profile.png) · [加入房间](docs/previews/windows-046/join.png) · [练习房](docs/previews/windows-046/room.png) · [确认过牌](docs/previews/windows-046/pass.png) · [余牌提醒](docs/previews/warning.png) · [浏览器牌桌](docs/previews/guest.png)
 

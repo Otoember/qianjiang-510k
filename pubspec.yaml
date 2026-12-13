@@ -1,7 +1,7 @@
 name: qianjiang_510k
 description: 潜江510K 四人组队棋牌游戏
 publish_to: none
-version: 0.4.6+12
+version: 0.4.7+13
 
 environment:
   sdk: ^3.14.3

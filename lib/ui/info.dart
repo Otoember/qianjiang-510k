@@ -4,6 +4,7 @@ import 'package:qr/qr.dart';
 import '../local/session.dart';
 import '../qianjiang_510k.dart';
 import 'kit.dart';
+import 'table_score.dart';
 
 export 'history.dart' show historyDialog;
 export 'profile.dart' show preferences, sit;
@@ -153,44 +154,132 @@ class _Code extends CustomPainter {
 }
 
 void bill(BuildContext c, LocalSession s) {
-  final lines = s.ledger;
   sheet<void>(
     c,
     '积分明细 · 第 ${s.view.game} 局',
-    Column(
-      children: [
-        if (lines.isEmpty) const Text('本局还没有积分记录'),
-        for (final e in lines.reversed)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 7),
+    ListenableBuilder(
+      listenable: s,
+      builder: (_, _) {
+        if (s.scene != Scene.table && s.scene != Scene.result) {
+          return label('本局已结束');
+        }
+        final v = s.view;
+        final entries = s.ledger;
+        final credits = entries.reversed.where(
+          (e) => e.source != ScoreSource.pending,
+        );
+        final multi = v.rules.targetGames != 1;
+        Widget row(Team? team) {
+          final score = v.scores[team];
+          final color = team == null ? muted : teamColor(team);
+          return Container(
+            margin: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            decoration: BoxDecoration(
+              color: team == null
+                  ? Colors.transparent
+                  : color.withValues(alpha: .08),
+              borderRadius: BorderRadius.circular(9),
+            ),
             child: Row(
               children: [
-                SizedBox(
-                  width: 70,
-                  child: label('第 ${e.trick} 轮', color: muted),
-                ),
-                Expanded(child: label('${e.team.label} · ${e.player}')),
-                SizedBox(
-                  width: 80,
-                  child: label(switch (e.source) {
-                    ScoreSource.pending => '桌面待抓',
-                    ScoreSource.capture => '抓分',
-                    ScoreSource.bomb => '喜钱',
-                    ScoreSource.finish => '走牌奖励',
-                  }),
-                ),
-                SizedBox(
-                  width: 70,
-                  child: label(
-                    '+${e.points}',
-                    color: e.source == ScoreSource.pending ? muted : gold,
-                    bold: true,
+                for (final (i, value) in [
+                  team?.label ?? '队伍',
+                  score?.capturedScore ?? '抓分',
+                  score?.bombBonus ?? '喜钱',
+                  score?.finishBonus ?? '走牌奖励',
+                  score?.totalScore ?? '本局总分',
+                  if (multi) team == null ? '累计' : matchTotal(v, team),
+                ].indexed)
+                  Expanded(
+                    child: Center(
+                      child: label(
+                        '$value',
+                        size: team == null
+                            ? 13
+                            : i == 4
+                            ? 20
+                            : 16,
+                        color: team == null || i == 0 || i >= 4 ? color : paper,
+                        bold: team != null && (i == 0 || i == 4),
+                      ),
+                    ),
                   ),
-                ),
               ],
             ),
-          ),
-      ],
+          );
+        }
+
+        return Column(
+          children: [
+            row(null),
+            for (final t in Team.values) row(t),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                label('得分记录', bold: true, size: 16),
+                const Spacer(),
+                if (v.pendingScore > 0)
+                  label('桌面 ${v.pendingScore} 分待收', size: 14, color: gold),
+              ],
+            ),
+            const Divider(color: line, height: 18),
+            if (credits.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: label('本局还没有得分', color: muted),
+              ),
+            for (final e in credits)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 68,
+                      child: label('第 ${e.trick} 轮', color: muted, size: 13),
+                    ),
+                    SizedBox(
+                      width: 52,
+                      child: label(
+                        e.team.label,
+                        bold: true,
+                        color: teamColor(e.team),
+                      ),
+                    ),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: label(e.player),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 74,
+                      child: label(switch (e.source) {
+                        ScoreSource.capture => '抓分',
+                        ScoreSource.bomb => '喜钱',
+                        ScoreSource.finish => '走牌奖励',
+                        ScoreSource.pending => '桌面待收',
+                      }, color: muted),
+                    ),
+                    SizedBox(
+                      width: 58,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: label(
+                          '+${e.points}',
+                          color: teamColor(e.team),
+                          size: 16,
+                          bold: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
     ),
+    width: 560,
   );
 }
