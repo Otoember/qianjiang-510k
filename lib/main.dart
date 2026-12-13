@@ -1,0 +1,276 @@
+import 'dart:math';
+
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'local/session.dart';
+import 'ui/hall.dart';
+import 'ui/kit.dart';
+import 'ui/lan.dart';
+import 'ui/result.dart';
+import 'ui/room.dart';
+import 'ui/table.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
+  final session = LocalSession(store: SharedPreferencesAsync());
+  await session.load();
+  runApp(QianjiangApp(session));
+}
+
+class QianjiangApp extends StatelessWidget {
+  const QianjiangApp(this.session, {super.key, this.font});
+  final LocalSession session;
+  final String? font;
+  @override
+  Widget build(BuildContext c) => MaterialApp(
+    title: '潜江510K',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      brightness: Brightness.dark,
+      fontFamily: font,
+      colorScheme: const ColorScheme.dark(
+        primary: gold,
+        secondary: mint,
+        surface: ink,
+        onSurface: paper,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: deep,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    ),
+    home: Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape &&
+            session.scene != Scene.hall) {
+          Navigator.maybePop(node.context!);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: _Game(session),
+    ),
+  );
+}
+
+class _Game extends StatefulWidget {
+  const _Game(this.s);
+  final LocalSession s;
+  @override
+  State<_Game> createState() => _GameState();
+}
+
+class _GameState extends State<_Game> with WidgetsBindingObserver {
+  bool _keepingScreenOn = false;
+  void _checkScreen() {
+    final active = widget.s.online && widget.s.scene != Scene.hall;
+    if (_keepingScreenOn == active) return;
+    _keepingScreenOn = active;
+    const OptionalMethodChannel('qianjiang/room')
+        .invokeMethod<void>('keepScreenOn', active);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.s.addListener(_checkScreen);
+    _checkScreen();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.s.removeListener(_checkScreen);
+    if (_keepingScreenOn) {
+      const OptionalMethodChannel('qianjiang/room')
+          .invokeMethod<void>('keepScreenOn', false);
+    }
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) widget.s.cover();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.resumed) {
+      widget.s.background(state == AppLifecycleState.paused);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) => ListenableBuilder(
+    listenable: widget.s,
+    builder: (c, _) {
+      final s = widget.s;
+      final table = s.scene == Scene.table;
+      final page = switch (s.scene) {
+        Scene.hall => Hall(s),
+        Scene.room => Room(s),
+        Scene.table => GameTable(s),
+        Scene.result => Settlement(s),
+      };
+      return PopScope(
+        canPop: s.scene == Scene.hall,
+        onPopInvokedWithResult: (popped, result) {
+          if (popped) return;
+          switch (s.scene) {
+            case Scene.table:
+              quitTable(c, s);
+            case Scene.room:
+              if (s.online) {
+                leaveNetwork(c, s);
+              } else {
+                s.lobby();
+              }
+            case Scene.result:
+              if (s.online && !s.isHost) {
+                leaveNetwork(c, s);
+              } else {
+                s.returnRoom();
+              }
+            case Scene.hall:
+              break;
+          }
+        },
+        child: Scaffold(
+          backgroundColor: deep,
+          resizeToAvoidBottomInset: false,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.asset(
+                'assets/images/lake.png',
+                fit: BoxFit.cover,
+                excludeFromSemantics: true,
+              ),
+              if (table)
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      radius: .86,
+                      colors: [
+                        Color(0xf4217662),
+                        Color(0xf709453f),
+                        Color(0xff041d23),
+                      ],
+                    ),
+                  ),
+                )
+              else if (s.scene != Scene.hall)
+                const ColoredBox(color: Color(0x88031b21))
+              else
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Color(0x33001c22),
+                        Color(0x16001c22),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              if (table)
+                const IgnorePointer(child: CustomPaint(painter: _Rail())),
+              SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    if (box.biggest.isEmpty) return const SizedBox.shrink();
+                    if (box.maxHeight > box.maxWidth) {
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.screen_rotation,
+                              size: 52,
+                              color: gold,
+                            ),
+                            const SizedBox(height: 12),
+                            label('请横屏使用', size: 24, brush: true),
+                          ],
+                        ),
+                      );
+                    }
+                    final scale = min(box.maxWidth / 710, box.maxHeight / 385);
+                    final w = min(box.maxWidth / scale, 1020.0);
+                    final content = FittedBox(
+                      fit: BoxFit.contain,
+                      child: MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.05,
+                        child: SizedBox(
+                          width: w,
+                          height: 385,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
+                            ),
+                            child: page,
+                          ),
+                        ),
+                      ),
+                    );
+                    return Theme.of(context).platform == TargetPlatform.windows
+                        ? SizedBox.expand(child: content)
+                        : Center(child: content);
+                  },
+                ),
+              ),
+              if (s.paused) NetworkPause(s),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _Rail extends CustomPainter {
+  const _Rail();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    final frame = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        size.width * .024,
+        size.height * .08,
+        size.width * .952,
+        size.height * .61,
+      ),
+      Radius.circular(size.height * .29),
+    );
+    for (final inset in [0.0, 4.0, 10.0]) {
+      p.color = inset == 4 ? const Color(0x63ebc37d) : const Color(0x306ecba9);
+      canvas.drawRRect(frame.deflate(inset), p);
+    }
+    p.color = const Color(0x1579d4bb);
+    for (var i = 0; i < 6; i++) {
+      canvas.drawArc(
+        Rect.fromCenter(
+          center: Offset(size.width / 2, size.height * .64),
+          width: size.width * (.75 + i * .015),
+          height: size.height * (.54 + i * .02),
+        ),
+        3.36,
+        2.7,
+        false,
+        p,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Rail old) => false;
+}
