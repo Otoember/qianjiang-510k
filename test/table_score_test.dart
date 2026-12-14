@@ -27,10 +27,20 @@ void main() {
     pass();
     pass();
     await t.pump();
-    expect(find.text('桌面 25 分'), findsOneWidget);
+    final pot = find.byType(PotScore);
+    expect(t.widget<PotScore>(pot).points, 25);
+    expect(find.descendant(of: pot, matching: find.text('25')), findsOneWidget);
+    expect(find.text('第 1 局 · 1 轮'), findsOneWidget);
+    final totals = t.getRect(find.byType(TableScoreboard));
+    final area = t.getRect(pot);
+    expect(area.left, greaterThan(totals.right));
+    expect(area.center.dy, closeTo(totals.center.dy, 0.1));
+    expect(area.right, lessThan(t.getRect(find.text('第 1 局 · 1 轮')).left));
     expect(find.byType(RoundNotice), findsNothing);
     pass();
     await t.pump();
+    expect(t.widget<PotScore>(pot).points, 0);
+    expect(t.getRect(pot), area);
     final panel = find.byType(RoundNotice);
     expect(
       find.descendant(of: panel, matching: find.text('甲队')),

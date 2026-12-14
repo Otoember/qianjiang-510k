@@ -221,8 +221,14 @@ void main() {
       s.cover(false);
       s.act([s.view.ownHand.first.id]);
       if (i >= 24) {
+        final text = i == 24 ? '报双' : '报单';
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 350));
+        expect(find.text(text), findsOneWidget);
+        expect(find.text('单张'), findsOneWidget);
         await t.pumpAndSettle();
-        expect(find.text('仅剩 ${26 - i} 张'), findsWidgets);
+        expect(find.text(text), findsOneWidget);
+        expect(find.text('单张'), findsNothing);
       }
       for (final side in [3, 2, 1]) {
         if (i == 25) {

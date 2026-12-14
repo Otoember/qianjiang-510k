@@ -115,22 +115,44 @@ class Room extends StatelessWidget {
                             color: random ? paper : team,
                             size: 12,
                           ),
-                          label(
-                            s.computers.contains(id)
-                                ? '${s.computers.levels[id]!.label} · 已准备'
-                                : s.offline.contains(id)
-                                ? '已离线'
-                                : ready
-                                ? '已准备'
-                                : '未准备',
-                            size: 12,
-                            color: ready ? mint : muted,
+                          // The difficulty font only contains the level names.
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (s.computers.levels[id]
+                                    case final level?) ...[
+                                  label(
+                                    level.label,
+                                    fontFamily: 'QJDifficulty',
+                                    size: 12,
+                                    color: paper,
+                                  ),
+                                  const SizedBox(width: 7),
+                                ],
+                                label(
+                                  s.offline.contains(id)
+                                      ? '已离线'
+                                      : ready
+                                      ? '已准备'
+                                      : '未准备',
+                                  size: 12,
+                                  color: ready ? mint : muted,
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
                     ),
                     if (chosen)
-                      const Icon(Icons.check_circle, size: 16, color: gold)
+                      const Icon(
+                        Icons.person_rounded,
+                        size: 18,
+                        color: gold,
+                        semanticLabel: '当前玩家',
+                      )
                     else if (s.online &&
                         s.canSwap &&
                         !s.offline.contains(id) &&
@@ -239,10 +261,202 @@ class Room extends StatelessWidget {
     }
   }
 
+  Widget roomPanel(BuildContext c) {
+    final chosen = s.ready.contains(s.actor);
+    final random = s.rules.teamMode == TeamMode.random && !s.locked;
+    final seat = s.seats.indexOf(s.actor);
+    final tint = random
+        ? paper
+        : seat.isEven
+        ? mint
+        : gold;
+    final team = random
+        ? '随机分队'
+        : seat.isEven
+        ? '甲队'
+        : '乙队';
+    final expired = s.isHost && !s.canHost;
+    final status = expired
+        ? '开房权限已到期'
+        : s.offline.isNotEmpty
+        ? '${s.offline.join('、')} 离线'
+        : s.swapNote.isNotEmpty
+        ? s.swapNote
+        : s.swapRequest != null
+        ? '换座申请中'
+        : s.online && s.isHost && !s.allowJoin && s.seats.contains(null)
+        ? '已暂停加入'
+        : chosen && !s.isHost && s.online
+        ? '等待房主开局'
+        : chosen && !s.online && !s.isHost && s.ready.length == 4
+        ? '请切换至房主'
+        : null;
+    Widget rule(QuickRule field, IconData icon, String name) => Expanded(
+      child: Tooltip(
+        message: s.canEdit
+            ? '修改${field.title}'
+            : s.locked
+            ? '本场规则已锁定'
+            : '仅房主可改',
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey('quick-${field.name}'),
+            borderRadius: BorderRadius.circular(11),
+            onTap: s.canEdit ? () => quickRule(c, s, field) : null,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: s.canEdit ? mint : muted, size: 20),
+                const SizedBox(height: 4),
+                label(name, bold: true, size: 14),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Portrait(s.face(s.actor), d: 48, tint: tint),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  label(s.actor, size: 19, bold: true),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      if (s.actor == s.host) ...[
+                        const Icon(Icons.star_rounded, size: 16, color: gold),
+                        label('房主', size: 13, color: gold, bold: true),
+                        const SizedBox(width: 8),
+                      ],
+                      Flexible(
+                        child: label(team, size: 13, color: tint, bold: true),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Container(
+          height: 58,
+          decoration: BoxDecoration(
+            color: deep,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              rule(
+                QuickRule.direction,
+                s.rules.direction == Direction.clockwise
+                    ? Icons.rotate_right_rounded
+                    : Icons.rotate_left_rounded,
+                s.direction,
+              ),
+              const VerticalDivider(
+                width: 1,
+                indent: 13,
+                endIndent: 13,
+                color: line,
+              ),
+              rule(QuickRule.games, Icons.layers_outlined, s.mode),
+              const VerticalDivider(
+                width: 1,
+                indent: 13,
+                endIndent: 13,
+                color: line,
+              ),
+              rule(
+                QuickRule.seconds,
+                Icons.timer_outlined,
+                '${s.rules.turnSeconds} 秒',
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Center(
+            child: status == null
+                ? null
+                : label(
+                    status,
+                    color: expired || s.offline.isNotEmpty
+                        ? const Color(0xffffa28d)
+                        : gold,
+                    size: 14,
+                  ),
+          ),
+        ),
+        if (!s.locked || (s.online && !(s.manual && s.isHost))) ...[
+          Row(
+            children: [
+              if (s.canSwap) ...[
+                Expanded(
+                  child: Command(
+                    '换座',
+                    () => swap(c),
+                    icon: Icons.swap_horiz_rounded,
+                    height: 38,
+                    tone: Tone.glass,
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Command(
+                  s.isHost
+                      ? '解散'
+                      : s.online
+                      ? '退出'
+                      : '离座',
+                  () => s.online ? leaveNetwork(c, s) : leave(c),
+                  icon: s.isHost ? Icons.cancel_outlined : Icons.logout_rounded,
+                  height: 38,
+                  tone: Tone.caution,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (s.locked && s.manual && (!s.online || s.isHost))
+          TextButton(
+            onPressed: s.actor == s.host ? () => s.endMatch() : null,
+            child: const Text('结束比赛'),
+          ),
+        Command(
+          chosen ? '取消准备' : '我准备好了',
+          s.toggleReady,
+          icon: chosen
+              ? Icons.undo_rounded
+              : Icons.check_circle_outline_rounded,
+          height: 38,
+          tone: chosen ? Tone.glass : Tone.teal,
+        ),
+        const SizedBox(height: 10),
+        Command(
+          '开始游戏',
+          chosen && s.canStart ? s.start : null,
+          icon: Icons.play_arrow_rounded,
+          height: 48,
+          size: 19,
+          tone: Tone.amber,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext c) {
-    final chosen = s.ready.contains(s.actor);
-    final random = s.rules.teamMode == TeamMode.random;
     return Column(
       children: [
         Band(
@@ -375,119 +589,7 @@ class Room extends StatelessWidget {
                 padding: const EdgeInsets.all(14),
                 child: s.swapRequest?.involves(s.actor) == true
                     ? swapPanel()
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          label(
-                            '当前玩家 · ${s.actor}',
-                            size: 18,
-                            color: gold,
-                            bold: true,
-                          ),
-                          const SizedBox(height: 8),
-                          label(
-                            s.solo
-                                ? '单人练习 · 三名 AI 已准备'
-                                : s.online
-                                ? (s.offline.isNotEmpty
-                                      ? '离线：${s.offline.join('、')}'
-                                      : s.isHost
-                                      ? !s.allowJoin
-                                            ? '已暂停加入 · 在管理员中开启'
-                                            : s.seats.contains(null)
-                                            ? s.p2p
-                                                  ? '复制邀请码，发给好友'
-                                                  : '好友可扫码或粘贴链接加入'
-                                            : '座位已满'
-                                      : '已连接 · 等待房主开局')
-                                : s.canEdit
-                                ? '点「管理员」可添加 AI 对手'
-                                : '点击座位切换玩家，分别准备',
-                            size: 13,
-                            color: muted,
-                          ),
-                          const Divider(height: 22, color: line),
-                          label(
-                            '${s.direction} · ${s.mode} · 每人 ${s.rules.turnSeconds} 秒',
-                            bold: true,
-                            size: 15,
-                          ),
-                          const SizedBox(height: 6),
-                          label(
-                            random
-                                ? '开局随机分队'
-                                : s.swapNote.isNotEmpty
-                                ? s.swapNote
-                                : s.swapRequest != null
-                                ? '其他玩家正在申请换座'
-                                : s.canSwap && s.online
-                                ? '点玩家申请换座 · 对面是队友'
-                                : '坐对面的是队友',
-                            color: s.swapNote.isEmpty ? muted : gold,
-                          ),
-                          const Spacer(),
-                          if (!s.locked ||
-                              (s.online && !(s.manual && s.isHost))) ...[
-                            Row(
-                              children: [
-                                if (s.canSwap) ...[
-                                  Expanded(
-                                    child: Command(
-                                      '换座',
-                                      () => swap(c),
-                                      icon: Icons.swap_horiz_rounded,
-                                      height: 38,
-                                      tone: Tone.amber,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                ],
-                                Expanded(
-                                  child: Command(
-                                    s.isHost
-                                        ? '解散'
-                                        : s.online
-                                        ? '退出'
-                                        : '离座',
-                                    () => s.online
-                                        ? leaveNetwork(c, s)
-                                        : leave(c),
-                                    icon: s.isHost
-                                        ? Icons.cancel_outlined
-                                        : Icons.logout_rounded,
-                                    height: 38,
-                                    tone: Tone.caution,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                          ],
-                          if (s.locked && s.manual && (!s.online || s.isHost))
-                            TextButton(
-                              onPressed: s.actor == s.host
-                                  ? () => s.endMatch()
-                                  : null,
-                              child: const Text('结束比赛'),
-                            ),
-                          Command(
-                            chosen ? '取消准备' : '我准备好了',
-                            s.toggleReady,
-                            tone: chosen ? Tone.glass : Tone.teal,
-                          ),
-                          const SizedBox(height: 11),
-                          Command(
-                            s.online && !s.isHost
-                                ? '等待房主开局'
-                                : s.ready.length == 4 && s.actor != s.host
-                                ? '请切换至房主'
-                                : '开始游戏',
-                            s.canStart ? s.start : null,
-                            tone: Tone.flame,
-                            icon: Icons.play_arrow_rounded,
-                          ),
-                        ],
-                      ),
+                    : roomPanel(c),
               ),
             ],
           ),

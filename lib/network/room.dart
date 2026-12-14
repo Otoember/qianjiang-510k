@@ -23,6 +23,7 @@ class LanRoom {
     avatars[host] = '0';
   }
   final String host;
+  Future<bool> Function()? checkAccess;
   final avatars = <String, String>{};
   int rosterRevision = 0;
   void refreshAvatars() {
@@ -122,8 +123,12 @@ class LanRoom {
     return hasNoReply(_game!.viewFor(id)) ? id : null;
   }
 
-  Duration get computerWaitTime =>
-      computerWait(_game!.viewFor(_game!.turn!), computers.delay);
+  Duration get computerWaitTime => computerWait(
+    _game!.viewFor(_game!.turn!),
+    computers.delay,
+    bonus: flash,
+    lastPlay: last,
+  );
 
   bool actTimeout(int expectedTurn) {
     if (!playing || turnNumber != expectedTurn) return false;
@@ -138,7 +143,7 @@ class LanRoom {
   bool actComputer(int expected) {
     if (revision != expected || !computerTurn) return false;
     final id = _game!.turn!;
-    final ids = chooseMove(_game!.viewFor(id), computers.levels[id]!);
+    final ids = computers.decide(_game!);
     _move(id, ids);
     revision++;
     return true;
@@ -345,7 +350,7 @@ class LanRoom {
       'flash': flash,
       'last': last == null ? null : Wire.play(last!),
       if (v != null) ...{
-        'view': Wire.game(v),
+        'view': Wire.game(v, showResult: stage == 'result'),
         'ledger': g!.ledger.map(Wire.entry).toList(),
         if (stage == 'table' && v.turn == id && v.phase == Phase.playing)
           'hints': [

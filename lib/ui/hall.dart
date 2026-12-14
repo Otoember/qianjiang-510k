@@ -1,5 +1,7 @@
+import '../edition.dart';
 import '../local/session.dart';
 import 'cards.dart';
+import 'authorization.dart';
 import 'info.dart';
 import 'kit.dart';
 import 'lan.dart';
@@ -42,6 +44,12 @@ class Hall extends StatelessWidget {
             children: [
               for (final (icon, name, tap)
                   in <(IconData, String, VoidCallback)>[
+                    if (s.issuer != null)
+                      (
+                        Icons.verified_user_outlined,
+                        '授权',
+                        () => authorization(c, s),
+                      ),
                     (Icons.menu_book_rounded, '规则', () => rulesDialog(c)),
                     (Icons.history_rounded, '战绩', () => historyDialog(c, s)),
                     (Icons.settings_outlined, '设置', () => preferences(c, s)),
@@ -149,7 +157,7 @@ class Hall extends StatelessWidget {
                           radius: 20,
                         ),
                         child: label(
-                          '约上好友，来一局！',
+                          memberOnly ? '成员版' : '约上好友，来一局！',
                           color: gold,
                           size: 14,
                           space: 1,
@@ -171,7 +179,78 @@ class Hall extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (s.code == null) ...[
+                if (memberOnly) ...[
+                  Container(
+                    width: 223,
+                    padding: const EdgeInsets.all(16),
+                    decoration: panel(
+                      radius: 20,
+                      color: const Color(0xe1082b2d),
+                      border: const Color(0x99e5bb76),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          s.canHost
+                              ? Icons.verified_rounded
+                              : Icons.groups_rounded,
+                          size: 33,
+                          color: gold,
+                        ),
+                        const SizedBox(height: 6),
+                        label(
+                          s.canHost ? '临时房主' : '和好友一起玩',
+                          size: 19,
+                          bold: true,
+                        ),
+                        const SizedBox(height: 6),
+                        label(
+                          s.canHost
+                              ? '剩余 ${s.access!.countdown}'
+                              : (s.access?.status ?? '').isNotEmpty
+                              ? s.access!.status
+                              : '用房间号或邀请加入',
+                          size: 13,
+                          color: s.canHost ? gold : muted,
+                        ),
+                        if (s.canHost) ...[
+                          const SizedBox(height: 12),
+                          Command(
+                            '创建房间',
+                            () => roomDialog(c, s, host: true),
+                            icon: Icons.add_circle_outline_rounded,
+                            tone: Tone.flame,
+                            width: 190,
+                            height: 50,
+                            size: 20,
+                          ),
+                        ],
+                        const SizedBox(height: 17),
+                        Command(
+                          '加入房间',
+                          () => roomDialog(c, s, host: false),
+                          icon: Icons.login_rounded,
+                          tone: Tone.amber,
+                          height: 53,
+                          width: 190,
+                          size: 21,
+                        ),
+                        if (!s.canHost) ...[
+                          const SizedBox(height: 10),
+                          Command(
+                            '申请开房权限',
+                            () => authorization(c, s),
+                            icon: Icons.key_rounded,
+                            tone: Tone.glass,
+                            width: 190,
+                            height: 43,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ] else if (s.code == null) ...[
                   Command(
                     '创建房间',
                     () => roomDialog(c, s, host: true),

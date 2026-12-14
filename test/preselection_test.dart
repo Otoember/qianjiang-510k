@@ -50,7 +50,8 @@ void main() {
     expect(t.widget<Command>(find.widgetWithText(Command, '出牌')).onTap, isNull);
     await selectCard(t, 53);
     expect(selected(t), {107});
-    await press(t, '出牌');
+    await t.tap(find.text('出牌'));
+    await t.pump();
     expect(s.lastPlay!.cards.single.id, 107);
     expect(selected(t), isEmpty);
   });
@@ -58,8 +59,14 @@ void main() {
   testWidgets('他人过牌并收桌后预选仍在，提示按新一轮计算，清除可用', (t) async {
     final s = practice(ArrangedRandom(['xxXX5', '', '', '']));
     addTearDown(s.dispose);
-    s.act([52, 53, 106, 107]);
     await mount(t, s, const Size(844, 390));
+    s.act([52, 53, 106, 107]);
+    await t.pump();
+    expect(find.text('喜钱 +400 分'), findsOneWidget);
+    await t.pump(s.computers.delay);
+    expect(s.view.passed, isEmpty);
+    await t.pumpAndSettle();
+    expect(find.text('喜钱 +400 分'), findsNothing);
     final id = s.view.ownHand.first.id;
     await selectCard(t, id);
     expect(selected(t), {id});

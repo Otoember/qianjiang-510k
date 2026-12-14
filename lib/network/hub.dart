@@ -134,7 +134,7 @@ class GameHub {
     }
 
     ws.messages.listen(
-      (raw) {
+      (raw) async {
         if (_closed) return;
         try {
           if (raw is! String || raw.length > (bound == null ? 26000 : 4096)) {
@@ -203,6 +203,14 @@ class GameHub {
             _syncing.remove(target);
             _peers.remove(target)?.close(4000, 'left');
           } else {
+            final check = room.checkAccess;
+            if (check != null &&
+                id == room.host &&
+                (m['op'] == 'start' || m['op'] == 'next')) {
+              final allowed = await check();
+              if (_closed || _peers[id] != ws) return;
+              if (!allowed) throw const LanError('开房权限已到期，请返回大厅重新申请');
+            }
             room.command(id, m);
           }
           _broadcast();

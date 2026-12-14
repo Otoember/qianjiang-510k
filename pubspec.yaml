@@ -1,7 +1,7 @@
 name: qianjiang_510k
 description: 潜江510K 四人组队棋牌游戏
 publish_to: none
-version: 0.4.8+14
+version: 0.4.18+24
 
 environment:
   sdk: ^3.14.3
@@ -33,7 +33,12 @@ flutter:
     - assets/avatars/
     - assets/guest.html
     - assets/fonts/OFL.txt
+    - assets/fonts/Difficulty-OFL.txt
   fonts:
+    - family: QJDifficulty
+      fonts:
+        - asset: assets/fonts/QJDifficulty-Bold.otf
+          weight: 700
     - family: MaShan
       fonts:
         - asset: assets/fonts/MaShanZheng-Regular.ttf

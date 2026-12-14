@@ -58,14 +58,22 @@ final class TeamScore {
 }
 
 final class GameResult {
-  GameResult(ScoreBook book, List<String> order)
-    : scores = Map.unmodifiable(book.scores),
-      entries = List.unmodifiable(book.entries),
-      finishOrder = List.unmodifiable(order);
+  GameResult(
+    ScoreBook book,
+    List<String> order, [
+    Map<String, List<PlayingCard>> unplayed = const {},
+  ]) : leftovers = Map.unmodifiable({
+         for (final e in unplayed.entries)
+           e.key: List<PlayingCard>.unmodifiable(e.value),
+       }),
+       scores = Map.unmodifiable(book.scores),
+       entries = List.unmodifiable(book.entries),
+       finishOrder = List.unmodifiable(order);
 
   final Map<Team, TeamScore> scores;
   final List<ScoreEntry> entries;
   final List<String> finishOrder;
+  final Map<String, List<PlayingCard>> leftovers;
   Outcome get outcome =>
       Outcome.compare(scores[Team.a]!.totalScore, scores[Team.b]!.totalScore);
 }
@@ -73,6 +81,7 @@ final class GameResult {
 /// Held privately by the host. Pending points never enter a team total directly.
 final class ScoreBook {
   ScoreBook(this.rules, this.game);
+  ScoreBook.forecast(this.rules, this.game, int pending) : _pending = pending;
 
   final RuleConfig rules;
   final int game;

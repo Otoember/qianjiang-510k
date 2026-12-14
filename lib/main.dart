@@ -3,6 +3,9 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'edition.dart';
+import 'access/phone_issuer.dart';
+import 'access/host_access.dart';
 import 'local/session.dart';
 import 'ui/hall.dart';
 import 'ui/kit.dart';
@@ -16,7 +19,13 @@ Future<void> main() async {
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
   ]);
-  final session = LocalSession(store: SharedPreferencesAsync());
+  final access = memberOnly ? HostAccess(HostVault()) : null;
+  await access?.refresh();
+  final session = LocalSession(
+    store: SharedPreferencesAsync(),
+    access: access,
+    issuer: memberOnly ? null : await localIssuer(),
+  );
   await session.load();
   runApp(QianjiangApp(session));
 }
@@ -27,7 +36,7 @@ class QianjiangApp extends StatelessWidget {
   final String? font;
   @override
   Widget build(BuildContext c) => MaterialApp(
-    title: '潜江510K',
+    title: appTitle,
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       brightness: Brightness.dark,
@@ -110,7 +119,7 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
     listenable: widget.s,
     builder: (c, _) {
       final s = widget.s;
-      final table = s.scene == Scene.table;
+      final table = s.scene == Scene.table || s.scene == Scene.result;
       final page = switch (s.scene) {
         Scene.hall => Hall(s),
         Scene.room => Room(s),
@@ -130,7 +139,7 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
                 s.lobby();
               }
             case Scene.result:
-              if (s.online && !s.isHost) {
+              if (s.online && (!s.isHost || !s.canHost)) {
                 leaveNetwork(c, s);
               } else {
                 s.returnRoom();
@@ -177,8 +186,7 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-              if (table)
-                const IgnorePointer(child: CustomPaint(painter: _Rail())),
+
               SafeArea(
                 child: LayoutBuilder(
                   builder: (context, box) {
@@ -231,44 +239,4 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
       );
     },
   );
-}
-
-class _Rail extends CustomPainter {
-  const _Rail();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-    final frame = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-        size.width * .024,
-        size.height * .08,
-        size.width * .952,
-        size.height * .61,
-      ),
-      Radius.circular(size.height * .29),
-    );
-    for (final inset in [0.0, 4.0, 10.0]) {
-      p.color = inset == 4 ? const Color(0x63ebc37d) : const Color(0x306ecba9);
-      canvas.drawRRect(frame.deflate(inset), p);
-    }
-    p.color = const Color(0x1579d4bb);
-    for (var i = 0; i < 6; i++) {
-      canvas.drawArc(
-        Rect.fromCenter(
-          center: Offset(size.width / 2, size.height * .64),
-          width: size.width * (.75 + i * .015),
-          height: size.height * (.54 + i * .02),
-        ),
-        3.36,
-        2.7,
-        false,
-        p,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Rail old) => false;
 }

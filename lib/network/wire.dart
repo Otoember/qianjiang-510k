@@ -62,7 +62,7 @@ abstract final class Wire {
     cardIds: (m['ids'] as List).cast<int>(),
   );
 
-  static Json game(GameView v) => {
+  static Json game(GameView v, {bool showResult = true}) => {
     'phase': v.phase.name,
     'game': v.game,
     'trick': v.trick,
@@ -73,6 +73,11 @@ abstract final class Wire {
     'pending': v.pendingScore,
     'passed': v.passed.toList(),
     'order': v.finishOrder,
+    if (showResult && v.gameOutcome != null && v.leftovers.isNotEmpty)
+      'leftovers': {
+        for (final e in v.leftovers.entries)
+          e.key: [for (final c in e.value) c.id],
+      },
     'scores': [
       for (final t in Team.values)
         {
@@ -105,6 +110,12 @@ abstract final class Wire {
       pendingScore: g['pending'],
       passed: Set<String>.from(g['passed']),
       finishOrder: List<String>.from(g['order']),
+      leftovers: {
+        if (g['result'] != null && m['stage'] == 'result')
+          for (final e
+              in (g['leftovers'] as Json? ?? const <String, dynamic>{}).entries)
+            e.key: [for (final id in e.value as List) Deck.cards[id as int]],
+      },
       scores: Map.unmodifiable({
         for (final t in Team.values)
           t: TeamScore(

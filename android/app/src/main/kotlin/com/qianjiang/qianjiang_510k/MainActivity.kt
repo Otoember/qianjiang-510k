@@ -19,6 +19,31 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val vault = HostVault(applicationContext)
+        val phone by lazy { PhoneIssuer(applicationContext) }
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "qianjiang/host", io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "phoneSeed" -> result.success(phone.seed())
+                    "phoneBinding" -> result.success(phone.binding(call.arguments as String))
+                    "saveBinding" -> {
+                        phone.save(call.arguments as String)
+                        result.success(null)
+                    }
+                    "clock" -> result.success(vault.clock())
+                    "read" -> result.success(vault.read())
+                    "write" -> {
+                        vault.write(call.arguments as String)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error("unavailable", "设备授权信息不可用", null)
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "qianjiang/room")
             .setMethodCallHandler { call, result ->
                 if (call.method == "keepScreenOn") {

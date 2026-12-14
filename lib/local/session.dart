@@ -5,6 +5,9 @@ import 'dart:io';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart' show createPeerConnection;
 
+import '../edition.dart';
+import '../access/grant.dart';
+import '../access/host_access.dart';
 import '../players/computer.dart';
 import '../players/turn_clock.dart';
 import '../players/avatar.dart';
@@ -29,8 +32,19 @@ import '../qianjiang_510k.dart';
 enum Scene { hall, room, table, result }
 
 class LocalSession extends ChangeNotifier {
-  LocalSession({Random? random, this.store})
-    : _random = random ?? Random.secure();
+  LocalSession({Random? random, this.store, this.access, this.issuer})
+    : _random = random ?? Random.secure() {
+    access?.addListener(notifyListeners);
+  }
+  final HostAccess? access;
+  final Issuer? issuer;
+  bool get canHost => !memberOnly || access?.active == true;
+  Future<void> _requireHost() async {
+    if (memberOnly && await access?.refresh() != true) {
+      throw const LanError('请先申请开房权限');
+    }
+  }
+
   final Random _random;
   final SharedPreferencesAsync? store;
   Scene scene = Scene.hall;
@@ -158,16 +172,23 @@ class LocalSession extends ChangeNotifier {
     _clock.resume();
     if (!botTurn) return;
     final id = turn;
-    final wait = computerWait(view, computers.delay);
+    final wait = computerWait(
+      view,
+      computers.delay,
+      bonus: winFlash,
+      lastPlay: lastPlay,
+    );
     _botTimer = Timer(_clock.remainingFor(wait), () {
       if (_background || !botTurn || turn != id) return;
-      final decision = chooseMove(_match!.viewFor(id), computers.levels[id]!);
+      final decision = computers.decide(_match!);
       _applyLocal(decision);
     });
   }
 
   @override
   void dispose() {
+    access?.removeListener(notifyListeners);
+    access?.dispose();
     _clock.pause();
     _botTimer?.cancel();
     _peer?.close();
@@ -197,6 +218,7 @@ class LocalSession extends ChangeNotifier {
     String? invitation,
     required Progress progress,
   }) async {
+    if (memberOnly && invitation == null) await _requireHost();
     if (code != null || online) throw const LanError('请先退出当前房间');
     LanRoom.validateName(name);
     networkLog.clear();
@@ -213,6 +235,7 @@ class LocalSession extends ChangeNotifier {
           html: '',
           address: InternetAddress.loopbackIPv4,
           prepare: _prepare,
+          checkAccess: access?.refresh,
         );
         final r = await Rendezvous.host(server.code);
         final h = _p2pHost = P2pHost(
@@ -257,7 +280,7 @@ class LocalSession extends ChangeNotifier {
   List<ScoreEntry> _entries = const [];
   String? _recorded;
   bool get online => _peer != null;
-  bool get isHost => actor == host;
+  bool get isHost => actor == host && (!memberOnly || _server != null);
   bool get locked => online ? _remote != null : _match != null;
   bool get myMove => !online
       ? !botTurn
@@ -268,6 +291,7 @@ class LocalSession extends ChangeNotifier {
       online && (connectionError.isNotEmpty || _remote?.phase == Phase.paused);
 
   Future<void> hostLan(String ip, String name) async {
+    if (memberOnly) await _requireHost();
     if (code != null) throw const LanError('请先退出当前房间');
     final html = await rootBundle.loadString('assets/guest.html');
     final art = await rootBundle.load('assets/images/lake.png');
@@ -276,6 +300,7 @@ class LocalSession extends ChangeNotifier {
       html: html.replaceAll('@VERSION@', Wire.version),
       art: art.buffer.asUint8List(art.offsetInBytes, art.lengthInBytes),
       prepare: _prepare,
+      checkAccess: access?.refresh,
       avatars: await Future.wait([
         for (var i = 0; i < Avatar.names.length; i++)
           rootBundle
@@ -312,6 +337,14 @@ class LocalSession extends ChangeNotifier {
     String? hostKey,
   }) async {
     if (code != null) throw const LanError('请先退出当前房间');
+    if (memberOnly && hostKey != null) {
+      if (_server == null ||
+          hostKey != _server!.hostKey ||
+          port != _server!.port) {
+        throw const LanError('请从创建房间入口开房');
+      }
+      await _requireHost();
+    }
     address = ip;
     final peer = LanPeer(
       address: hostKey == null ? ip : '127.0.0.1',
@@ -421,11 +454,15 @@ class LocalSession extends ChangeNotifier {
 
   void background(bool value) {
     _background = value;
+    if (!value) unawaited(access?.refresh());
     _peer?.background(value);
     _schedule();
   }
 
-  void clearSeat(String name) => _peer?.send('remove', {'name': name});
+  void clearSeat(String name) {
+    if (isHost) _peer?.send('remove', {'name': name});
+  }
+
   void leaveLan() {
     _clearSwap();
     _clock.pause();
@@ -455,9 +492,10 @@ class LocalSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get canEdit => actor == host && !locked;
+  bool get canEdit => isHost && !locked;
   bool get canStart =>
-      actor == host &&
+      isHost &&
+      canHost &&
       ready.length == 4 &&
       offline.isEmpty &&
       connectionError.isEmpty;
@@ -536,6 +574,7 @@ class LocalSession extends ChangeNotifier {
   }
 
   void create({bool practice = false}) {
+    if (memberOnly) return;
     if (code == null) {
       _training = practice;
       rules = _homeRules;
@@ -588,6 +627,7 @@ class LocalSession extends ChangeNotifier {
   }
 
   void join(int seat, String name, {String? portrait}) {
+    if (memberOnly) return;
     if (online ||
         locked ||
         !allowJoin ||
@@ -849,7 +889,7 @@ class LocalSession extends ChangeNotifier {
   }
 
   void endMatch() {
-    if (actor != host || !manual || finished) return;
+    if (!isHost || !manual || finished) return;
     if (online) {
       _peer!.send('finish');
       return;
@@ -861,6 +901,7 @@ class LocalSession extends ChangeNotifier {
   }
 
   void returnRoom() {
+    if (!canHost) return;
     if (online) {
       if (isHost) _peer!.send('next');
       return;

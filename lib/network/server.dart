@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import '../edition.dart';
 import 'hub.dart';
 import 'discovery.dart';
 import 'room.dart';
@@ -27,9 +28,14 @@ class LanServer extends GameHub {
     Random? random,
     List<List<int>> avatars = const [],
     void Function(LanRoom room)? prepare,
+    Future<bool> Function()? checkAccess,
   }) async {
+    if (memberOnly && await checkAccess?.call() != true) {
+      throw const LanError('请先申请开房权限');
+    }
     final room = LanRoom(host, random: random);
     prepare?.call(room);
+    if (memberOnly) room.checkAccess = checkAccess!;
     final server = LanServer._(
       await HttpServer.bind(address ?? InternetAddress.anyIPv4, port),
       room,

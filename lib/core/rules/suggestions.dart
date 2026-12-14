@@ -1,13 +1,26 @@
 import '../cards/deck.dart';
+import '../config/rule_config.dart';
 import '../state/game_view.dart';
 import 'play.dart';
 
 /// One representative per shape and strength. Only reads the recipient's hand.
 List<List<PlayingCard>> suggestions(GameView view) {
   if (view.phase != Phase.playing || view.turn != view.player) return [];
-  final last = view.table.lastOrNull?.play;
+  return legalShapes(
+    view.ownHand,
+    view.rules,
+    view.table.lastOrNull?.play,
+  ).values.toList();
+}
+
+/// Enumerate physical representatives without constructing another player's view.
+Map<Play, List<PlayingCard>> legalShapes(
+  List<PlayingCard> hand,
+  RuleConfig rules, [
+  Play? last,
+]) {
   final groups = <Rank, List<PlayingCard>>{};
-  for (final c in view.ownHand) {
+  for (final c in hand) {
     (groups[c.rank] ??= []).add(c);
   }
   List<PlayingCard> at(Rank rank) => groups[rank] ?? const [];
@@ -15,7 +28,7 @@ List<List<PlayingCard>> suggestions(GameView view) {
   final seen = <Object>{};
   void add(List<PlayingCard> cards) {
     final p = Play.recognize(cards);
-    if (p == null || (last != null && !p.beats(last, view.rules))) return;
+    if (p == null || (last != null && !p.beats(last, rules))) return;
     if (seen.add((p.pattern, p.rank, p.groups, p.bomb))) result[p] = cards;
   }
 
@@ -49,8 +62,8 @@ List<List<PlayingCard>> suggestions(GameView view) {
   }
   final plays = result.keys.toList();
   int priority(Play p) {
-    if (result[p]!.length == view.ownHand.length) return -1;
-    if (p.bomb != null) return 100 + view.rules.bombOrder.indexOf(p.bomb!);
+    if (result[p]!.length == hand.length) return -1;
+    if (p.bomb != null) return 100 + rules.bombOrder.indexOf(p.bomb!);
     return 10 - result[p]!.length;
   }
 
@@ -59,5 +72,5 @@ List<List<PlayingCard>> suggestions(GameView view) {
     if (byPriority != 0) return byPriority;
     return (a.rank?.index ?? 0).compareTo(b.rank?.index ?? 0);
   });
-  return [for (final p in plays) result[p]!];
+  return {for (final p in plays) p: result[p]!};
 }

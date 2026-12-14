@@ -38,7 +38,8 @@ final class TablePlay {
 
 enum HandCall { single, pair }
 
-/// Immutable per-recipient snapshot. Only ownHand contains unplayed cards.
+/// During play only ownHand contains unplayed cards. After closure the
+/// discarded hands are public and cannot be played or scored.
 final class GameView {
   GameView({
     required this.player,
@@ -60,7 +61,14 @@ final class GameView {
     required List<TablePlay> table,
     required Set<String> passed,
     required List<String> finishOrder,
-  }) : cumulativeScores = Map.unmodifiable(cumulativeScores),
+    Map<String, List<PlayingCard>> leftovers = const {},
+  }) : leftovers = gameOutcome == null
+           ? const {}
+           : Map.unmodifiable({
+               for (final e in leftovers.entries)
+                 e.key: List<PlayingCard>.unmodifiable(e.value),
+             }),
+       cumulativeScores = Map.unmodifiable(cumulativeScores),
        ownHand = List.unmodifiable(ownHand),
        remaining = Map.unmodifiable(remaining),
        table = List.unmodifiable(table),
@@ -75,6 +83,7 @@ final class GameView {
   final List<String> seats, finishOrder;
   final Set<String> ready, offline, passed;
   final List<PlayingCard> ownHand;
+  final Map<String, List<PlayingCard>> leftovers;
   final Map<String, int> remaining;
   final List<TablePlay> table;
   final Map<Team, TeamScore> scores;

@@ -53,6 +53,10 @@ final class GameEngine {
     _ => null,
   };
   List<GameResult> get history => List.unmodifiable(_history);
+
+  /// Public cards already played in this deal, including closed tricks.
+  List<PlayingCard> get playedCards =>
+      List.unmodifiable(_deal?.played ?? const <PlayingCard>[]);
   List<ScoreEntry> get ledger => _deal?.book.entries ?? const [];
   int cumulative(Team team) =>
       _history.fold(0, (sum, game) => sum + game.scores[team]!.totalScore);
@@ -153,6 +157,10 @@ final class GameEngine {
       table: deal?.table ?? const [],
       passed: deal?.passed ?? const {},
       finishOrder: deal?.finishOrder ?? const [],
+      leftovers: switch (phase) {
+        Phase.betweenGames || Phase.ended => _history.last.leftovers,
+        _ => const {},
+      },
     );
   }
 

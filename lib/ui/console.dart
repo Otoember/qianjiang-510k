@@ -18,6 +18,149 @@ void console(BuildContext c, LocalSession s) {
   );
 }
 
+enum QuickRule {
+  direction('出牌方向'),
+  games('比赛局数'),
+  seconds('出牌限时');
+
+  const QuickRule(this.title);
+  final String title;
+}
+
+Future<void> quickRule(BuildContext c, LocalSession s, QuickRule field) async {
+  if (!s.canEdit) return;
+  final current = s.rules;
+  final room = s.code;
+  final direction = field == QuickRule.direction;
+  final games = field == QuickRule.games;
+  final value = direction
+      ? 0
+      : await sheet<int>(
+          c,
+          field.title,
+          _RulePicker(
+            games: games,
+            selected: games ? current.targetGames ?? 0 : current.turnSeconds,
+          ),
+          width: 402,
+        );
+  if (value == null || !s.canEdit || s.scene != Scene.room || s.code != room) {
+    return;
+  }
+  final r = s.rules;
+  final target = games ? (value == 0 ? null : value) : r.targetGames;
+  final seconds = field == QuickRule.seconds ? value : r.turnSeconds;
+  if (!direction && target == r.targetGames && seconds == r.turnSeconds) return;
+  s.configure(
+    RuleConfig(
+      direction: direction
+          ? (r.direction == Direction.clockwise
+                ? Direction.counterclockwise
+                : Direction.clockwise)
+          : r.direction,
+      targetGames: target,
+      turnSeconds: seconds,
+      teamMode: r.teamMode,
+      sixBonus: r.sixBonus,
+      sevenBonus: r.sevenBonus,
+      eightBonus: r.eightBonus,
+      fourJokersBonus: r.fourJokersBonus,
+      bombOrder: r.bombOrder,
+      pairOrder: r.pairOrder,
+    ),
+  );
+}
+
+class _RulePicker extends StatefulWidget {
+  const _RulePicker({required this.games, required this.selected});
+  final bool games;
+  final int selected;
+  @override
+  State<_RulePicker> createState() => _RulePickerState();
+}
+
+class _RulePickerState extends State<_RulePicker> {
+  String input = '';
+  String? error;
+  void apply() {
+    final n = int.tryParse(input);
+    if (n == null ||
+        (widget.games
+            ? n < 1
+            : n < RuleConfig.minTurnSeconds || n > RuleConfig.maxTurnSeconds)) {
+      setState(
+        () => error = widget.games
+            ? '局数至少为 1'
+            : '请输入 ${RuleConfig.minTurnSeconds} 至 ${RuleConfig.maxTurnSeconds} 秒',
+      );
+      return;
+    }
+    Navigator.pop(context, n);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final games = widget.games;
+    final options = games
+        ? const [1, 3, 5, 8, 10, 0]
+        : const [5, 10, 15, 30, 60, 90];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final row in [options.take(3), options.skip(3)])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 9),
+            child: Row(
+              children: [
+                for (final n in row)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Command(
+                        games
+                            ? switch (n) {
+                                0 => '手动结束',
+                                1 => '单局',
+                                _ => '$n 局',
+                              }
+                            : '$n 秒',
+                        () => Navigator.pop(context, n),
+                        tone: widget.selected == n ? Tone.amber : Tone.glass,
+                        height: 40,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        const Divider(color: line, height: 15),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('quick-number'),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (x) => input = x,
+                onSubmitted: (_) => apply(),
+                style: type(17, color: gold, bold: true),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: games ? '自定义局数' : '5 – 300 秒',
+                  suffixText: games ? '局' : '秒',
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Command('确定', apply, width: 86, height: 40),
+          ],
+        ),
+        if (error != null) label(error!, color: gold),
+      ],
+    );
+  }
+}
+
 class _Config extends StatefulWidget {
   const _Config(this.session);
   final LocalSession session;

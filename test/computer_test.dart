@@ -145,6 +145,24 @@ void main() {
     await mount(t, s, const Size(844, 390));
     await press(t, '单人练习');
     expect(s.ready, hasLength(3));
+    final start = find.widgetWithText(Command, '开始游戏');
+    final startRect = t.getRect(start);
+    expect(t.widget<Command>(start).onTap, isNull);
+    await press(t, '开始游戏');
+    expect(s.scene, Scene.room);
+    expect(find.text('坐对面的是队友'), findsNothing);
+    expect(find.textContaining('三名 AI 已准备'), findsNothing);
+    expect(find.text('30 秒'), findsOneWidget);
+    expect(find.text('标准'), findsNWidgets(3));
+    for (var i = 1; i <= 3; i++) {
+      final status = find.descendant(
+        of: find.byKey(ValueKey('seat$i')),
+        matching: find.text('已准备'),
+      );
+      expect(status, findsOneWidget);
+      expect(t.widget<Text>(status).style?.fontFamily, isNot('QJDifficulty'));
+    }
+    expect(find.textContaining('标准 ·'), findsNothing);
     await press(t, '管理员');
     await press(t, '清空 AI');
     await press(t, '填满空位');
@@ -153,6 +171,12 @@ void main() {
     await press(t, '保存管理员设置');
     expect(s.computers.levels.values, contains(Difficulty.hard));
     expect(s.computers.fast, isTrue);
+    await press(t, '我准备好了');
+    expect(t.widget<Command>(start).onTap, isNotNull);
+    expect(t.getRect(start), startRect);
+    await press(t, '取消准备');
+    expect(t.widget<Command>(start).onTap, isNull);
+    expect(t.getRect(start), startRect);
     await press(t, '我准备好了');
     await press(t, '开始游戏');
     var i = 0;
@@ -175,6 +199,17 @@ void main() {
       if (v.finishOrder.length > count) {
         final id = v.finishOrder.last;
         final side = (v.seats.indexOf(id) - v.seats.indexOf(v.player)) % 4;
+        await t.pump();
+        if (s.scene == Scene.result) {
+          expect(find.text('最后一手'), findsOneWidget);
+        }
+        expect(find.byKey(ValueKey('play-direction-$side')), findsOneWidget);
+        await t.pump(const Duration(milliseconds: 1550));
+        await t.pump();
+        if (s.winFlash) {
+          await t.pump(const Duration(milliseconds: 1650));
+          await t.pump();
+        }
         expect(find.text('$id 已走完'), findsOneWidget);
         expect(find.byKey(ValueKey('finish-direction-$side')), findsOneWidget);
       }
@@ -184,6 +219,9 @@ void main() {
     expect(s.records, hasLength(1));
     await press(t, '返回房间');
     expect(s.ready, hasLength(3));
+    expect(t.widget<Command>(start).onTap, isNull);
+    expect(find.text('标准'), findsNWidgets(2));
+    expect(find.text('进阶'), findsOneWidget);
     await press(t, '管理员');
     await press(t, '清空 AI');
     await press(t, '保存管理员设置');

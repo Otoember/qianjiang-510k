@@ -30,20 +30,21 @@ String playName(Play p) => switch (p.pattern) {
   Pattern.triple => '坎',
   Pattern.pairRun => p.groups == 2 ? '两组连对' : '三组连对',
   Pattern.tripleRun => p.groups == 2 ? '两组连坎' : '三组连坎',
-  Pattern.bomb => switch (p.bomb!) {
-    Bomb.four => '四炸',
-    Bomb.five => '五炸',
-    Bomb.six => '六炸',
-    Bomb.seven => '七炸',
-    Bomb.eight => '八炸',
-    Bomb.mixed510k => '杂色510K',
-    Bomb.diamonds510k => '方块510K',
-    Bomb.clubs510k => '梅花510K',
-    Bomb.hearts510k => '红心510K',
-    Bomb.spades510k => '黑桃510K',
-    Bomb.joker => '王炸',
-    Bomb.fourJokers => '双王炸',
-  },
+  Pattern.bomb => bombName(p.bomb!),
+};
+String bombName(Bomb bomb) => switch (bomb) {
+  Bomb.four => '四炸',
+  Bomb.five => '五炸',
+  Bomb.six => '六炸',
+  Bomb.seven => '七炸',
+  Bomb.eight => '八炸',
+  Bomb.mixed510k => '杂色510K',
+  Bomb.diamonds510k => '方块510K',
+  Bomb.clubs510k => '梅花510K',
+  Bomb.hearts510k => '红心510K',
+  Bomb.spades510k => '黑桃510K',
+  Bomb.joker => '王炸',
+  Bomb.fourJokers => '双王炸',
 };
 
 class Pip extends CustomPainter {

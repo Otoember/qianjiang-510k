@@ -63,33 +63,11 @@ class TableScoreboard extends StatelessWidget {
           border: Border.all(color: won ? color : Colors.transparent),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  label(team.label, color: color, bold: true, size: 14),
-                  const SizedBox(width: 7),
-                  label(
-                    '${score.totalScore}',
-                    size: 23,
-                    bold: true,
-                    color: paper,
-                  ),
-                ],
-              ),
-            ),
-            label(
-              view.rules.targetGames == 1
-                  ? '抓分 ${score.capturedScore}  喜钱 ${score.bombBonus}'
-                  : '累计 ${matchTotal(view, team)}',
-              size: 11,
-              color: muted,
-            ),
-          ],
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _ScoreValue(team.label, score.totalScore, color),
+          ),
         ),
       ),
     );
@@ -128,37 +106,54 @@ class TableScoreboard extends StatelessWidget {
   );
 }
 
+class _ScoreValue extends StatelessWidget {
+  const _ScoreValue(
+    this.title,
+    this.value,
+    this.tint, {
+    this.numberColor = paper,
+  });
+  final String title;
+  final int value;
+  final Color tint, numberColor;
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      label(title, color: tint, bold: true, size: 14),
+      label('$value', color: numberColor, bold: true, size: 24),
+    ],
+  );
+}
+
+/// Pending points are independent of the scoreboard's delayed totals.
 class PotScore extends StatelessWidget {
-  const PotScore(this.points, {this.recent, super.key});
+  const PotScore(this.points, {super.key});
   final int points;
-  final RoundScore? recent;
   @override
   Widget build(BuildContext context) {
-    final r = recent;
-    final color = points > 0 ? gold : muted;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: panel(
-        radius: 18,
-        color: deep,
-        border: points > 0 ? gold : line,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.monetization_on_outlined, color: color, size: 17),
-          const SizedBox(width: 5),
-          label('桌面 $points 分', color: color, bold: true, size: 14),
-          if (r != null) ...[
-            const SizedBox(width: 8),
-            label(
-              '上轮 ${r.team.label} ${r.amount}',
-              size: 13,
-              bold: true,
-              color: r.color,
-            ),
-          ],
-        ],
+    final active = points > 0;
+    return Semantics(
+      label: '桌面 $points 分',
+      excludeSemantics: true,
+      child: Container(
+        width: 64,
+        height: 56,
+        decoration: panel(
+          radius: 13,
+          color: active ? const Color(0xff49331b) : deep,
+          border: active ? gold : line,
+        ),
+        alignment: Alignment.center,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: _ScoreValue(
+            '桌面分',
+            points,
+            active ? gold : muted,
+            numberColor: active ? gold : muted,
+          ),
+        ),
       ),
     );
   }

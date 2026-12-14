@@ -50,7 +50,14 @@ class _TestPipe implements GamePipe {
 void main() {
   testWidgets('快速 AI 收分后完整展示得分，再按快速档领出', (t) async {
     final s = LocalSession(
-      random: ArrangedRandom(['', '5', '33333333', '44444444'], starter: 1),
+      // Give the bot a single five. The old implicit fill could make a
+      // bomb of fives, which the opening policy now keeps intact.
+      random: ArrangedRandom([
+        '',
+        '566778899TTJJQQKKAA22xxXX67',
+        '33333333',
+        '44444444',
+      ], starter: 1),
     );
     s.create();
     s.manage([null, Difficulty.easy, null, null], fast: true, allow: true);

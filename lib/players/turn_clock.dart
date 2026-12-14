@@ -4,6 +4,10 @@ import 'package:clock/clock.dart';
 
 import '../qianjiang_510k.dart';
 
+const playNoticeDuration = Duration(milliseconds: 1100);
+const callNoticeDuration = Duration(milliseconds: 1500);
+const lastPlayDuration = Duration(milliseconds: 1500);
+const bonusNoticeDuration = Duration(milliseconds: 1600);
 const scoreNoticeDuration = Duration(milliseconds: 1800);
 const autoPassDuration = Duration(seconds: 5);
 
@@ -14,10 +18,36 @@ bool hasNoReply(GameView view) =>
     suggestions(view).isEmpty;
 
 /// The first lead of a deal has no preceding score animation.
-Duration computerWait(GameView view, Duration thinkTime) =>
-    view.freeLead && view.trick > 1
-    ? scoreNoticeDuration + thinkTime
-    : thinkTime;
+Duration computerWait(
+  GameView view,
+  Duration thinkTime, {
+  bool bonus = false,
+  TablePlay? lastPlay,
+}) {
+  final closed = view.freeLead && view.trick > 1;
+  final played = view.table.lastOrNull;
+  final warning =
+      played != null &&
+      view.passed.isEmpty &&
+      view.callFor(played.player) != null;
+  final finishing =
+      closed &&
+      lastPlay != null &&
+      view.finishOrder.lastOrNull == lastPlay.player;
+  final notices =
+      (finishing ? lastPlayDuration : Duration.zero) +
+      (closed ? scoreNoticeDuration : Duration.zero) +
+      (bonus
+          ? bonusNoticeDuration
+          : warning
+          ? callNoticeDuration
+          : Duration.zero);
+  // Even a five-second room must allow the AI to choose before the timeout.
+  final deadline =
+      Duration(seconds: view.rules.turnSeconds) -
+      const Duration(milliseconds: 100);
+  return notices + thinkTime > deadline ? deadline : notices + thinkTime;
+}
 
 /// No strategy or hand search on timeout. Following a play always allows passing.
 List<int>? timeoutMove(GameView view) {

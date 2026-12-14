@@ -25,6 +25,7 @@ async function run() {
     for(const p of players.values()) {
       await p.locator('.hand .card').first().waitFor();
       assert.equal(await p.locator('.hand .card').count(),27);
+      assert.equal(await p.locator('.unplayed').count(),0);
       assert.match(await p.locator('#turnClock').innerText(), /^剩余 \d+ 秒$/);
     }
     const first=players.values().next().value;
@@ -39,6 +40,10 @@ async function run() {
     let seen = new Set(), moves=0, passChecked=false;
     // Refresh can cause a second notification for the same pending turn.
     let pending = next.next();
+    const revealed = Promise.all([...players.values()].map(async p=>{
+      await p.locator('.seat .unplayed .card').first().waitFor({timeout:80000});
+      return (await p.locator('.unplayed').allTextContents()).sort();
+    }));
     const done = first.getByText(/走牌顺序/).waitFor({timeout:80000}).then(()=>({done:true}));
     for(;;){
       const message=await Promise.race([pending,done]);
@@ -52,7 +57,7 @@ async function run() {
       seen.add(message.value);
       const waiting = moves === 0 && [...players.values()].find(other=>other!==p);
       if(waiting){
-        await waiting.locator('.actions').getByText(message.value+' 出牌').waitFor();
+        await waiting.locator('.seat.on').filter({hasText:message.value}).waitFor();
         await waiting.locator('.hand .card').first().tap();
         assert.equal(await waiting.locator('.hand .chosen').count(),1);
       }
@@ -73,16 +78,20 @@ async function run() {
       }
       await button(p,await button(p,'出牌').isEnabled()?'出牌':'过牌').tap();
       if(waiting){
-        await waiting.locator('.actions').getByText(message.value+' 出牌').waitFor({state:'hidden'});
+        await waiting.locator('.seat.on').filter({hasText:message.value}).waitFor({state:'hidden'});
         assert.equal(await waiting.locator('.hand .card').first().evaluate(c=>c.classList.contains('chosen')),true);
         if(await button(waiting,'清除').isVisible())await button(waiting,'清除').tap();
         console.log('Waiting guest kept the preselected card after another player moved');
       }
       moves++;
     }
+    const hands=await revealed;
+    assert.deepEqual(hands[0],hands[1]);
+    assert.deepEqual(hands[0],hands[2]);
     const results=[];
     for (const p of players.values()){
       await p.getByText(/走牌顺序/).waitFor();
+      assert.equal(await p.locator('.unplayed').count(),0);
       results.push(await p.locator('main').innerText());
     }
     assert.equal(new Set(results).size,1);

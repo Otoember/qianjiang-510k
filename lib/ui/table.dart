@@ -4,11 +4,13 @@ import '../local/session.dart';
 import '../players/turn_clock.dart';
 import '../qianjiang_510k.dart';
 import 'cards.dart';
+import 'bomb_effect.dart';
 import 'console.dart';
 import 'info.dart';
 import 'kit.dart';
 import 'lan.dart';
 import 'result.dart';
+import 'play_banner.dart';
 import 'table_score.dart';
 
 Future<void> quitTable(BuildContext c, LocalSession s) =>
@@ -25,55 +27,226 @@ class _GameTableState extends State<GameTable> {
   LocalSession get s => widget.s;
   late GameView previousView;
   String? finisher;
+  bool showTotals = false;
   RoundScore? recent;
+  ScoreEntry? bonus;
+  TablePlay? announced;
+  // Listen to each public move, even when a fast lead and the preceding
+  // finish arrive before Flutter builds the next frame. No hands are cached.
+  final _finishes = <TablePlay>[];
+  late int _seenFinishers;
+  bool get holding => _finishes.isNotEmpty;
+  GameView? beforeScore;
 
   @override
   void initState() {
     super.initState();
     previousView = s.view;
+    _seenFinishers = previousView.finishOrder.length;
+    s.addListener(_captureFinish);
+  }
+
+  void _captureFinish() {
+    final last = s.lastPlay;
+    if (last == null || (s.scene != Scene.table && s.scene != Scene.result)) {
+      return;
+    }
+    final order = s.view.finishOrder;
+    if (order.length > _seenFinishers && order.last == last.player) {
+      _finishes.add(last);
+      _seenFinishers = order.length;
+    }
+  }
+
+  @override
+  void dispose() {
+    s.removeListener(_captureFinish);
+    super.dispose();
+  }
+
+  void clearEffects() {
+    finisher = null;
+    recent = null;
+    bonus = null;
+    announced = null;
+    beforeScore = null;
   }
 
   @override
   void didUpdateWidget(GameTable oldWidget) {
     super.didUpdateWidget(oldWidget);
     final v = s.view;
-    if (oldWidget.s != s || previousView.game != v.game) {
-      recent = null;
-      finisher = null;
-    } else if (v.trick != previousView.trick ||
-        (previousView.gameOutcome == null && v.gameOutcome != null)) {
-      recent = RoundScore.closed(previousView, v, s.ledger);
+    final old = previousView;
+    previousView = v;
+    if (oldWidget.s != s || old.game != v.game) {
+      if (oldWidget.s != s) {
+        oldWidget.s.removeListener(_captureFinish);
+        s.addListener(_captureFinish);
+      }
+      showTotals = false;
+      _finishes.clear();
+      _seenFinishers = v.finishOrder.length;
+      clearEffects();
+      return;
+    }
+    final ending = old.gameOutcome == null && v.gameOutcome != null;
+    final closed = ending || v.trick != old.trick;
+    final paid = Team.values.any(
+      (t) => v.scores[t]!.bombBonus > old.scores[t]!.bombBonus,
+    );
+    final play = v.table.lastOrNull;
+    final newPlay =
+        play != null &&
+        play.cards.first.id != old.table.lastOrNull?.cards.first.id;
+    if (paid ||
+        (bonus != null &&
+            (newPlay || v.finishOrder.length > old.finishOrder.length))) {
+      clearEffects();
+    }
+    if (paid) {
+      bonus = s.ledger.reversed
+          .where((e) => e.source == ScoreSource.bomb && e.game == v.game)
+          .firstOrNull;
+      // A previous finisher's reward may arrive in the same frame as
+      // the next lead. Never attach its burst to the next player's cards.
+      if (play != null && bonus?.cardIds.firstOrNull != play.cards.first.id) {
+        bonus = null;
+      } else {
+        beforeScore = old;
+      }
+    }
+    // Several snapshots can arrive in one frame. Prefer the new lead over
+    // replaying the previous trick's award on top of those cards.
+    if (newPlay) {
+      announced = bonus == null ? play : null;
+    }
+    if (closed && play == null) {
+      announced = null;
+      recent = RoundScore.closed(old, v, s.ledger);
       finisher =
-          v.finishOrder.length > previousView.finishOrder.length &&
-              v.table.isEmpty
+          v.finishOrder.length > old.finishOrder.length && v.table.isEmpty
           ? v.finishOrder.last
           : null;
-    } else if (v.table.isNotEmpty) {
+      beforeScore ??= old;
+    } else if (v.table.isNotEmpty && recent != null) {
+      // A human may lead early. Keep the small round reminder with the new play.
       finisher = null;
+      beforeScore = null;
     }
-    previousView = v;
   }
+
+  Widget effect(
+    Widget child,
+    Object key,
+    Duration duration,
+    VoidCallback done,
+  ) => Positioned.fill(
+    key: ValueKey(key),
+    child: IgnorePointer(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: duration,
+        onEnd: () => setState(done),
+        builder: (_, t, content) => Opacity(
+          opacity: ((1 - t) * 8).clamp(0, 1),
+          child: Transform.scale(
+            scale:
+                .91 + .09 * Curves.easeOutCubic.transform((t * 9).clamp(0, 1)),
+            child: content,
+          ),
+        ),
+        child: child,
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext c) {
     final finished = finisher;
     final award = recent;
+    final money = bonus;
     final result = s.scene == Scene.result;
-    if (result && finished == null) return Settlement(s);
     final v = s.view;
+    final reveal =
+        result &&
+        finished == null &&
+        !holding &&
+        money == null &&
+        award == null;
+    if (reveal && (v.leftovers.isEmpty || showTotals)) return Settlement(s);
+    void settle() => setState(() => showTotals = true);
     final index = v.seats.indexOf(v.player);
     String id(int offset) => v.seats[(index + offset) % 4];
-    final previous = v.freeLead && s.covered && s.lastPlay != null;
-    final last = previous ? s.lastPlay : v.table.lastOrNull;
-    final showAward = award != null && v.table.isEmpty;
-    final highlight = finished ?? (showAward ? award.player : last?.player);
+    final held = _finishes.firstOrNull;
+    final previous =
+        !holding &&
+        v.freeLead &&
+        s.covered &&
+        s.lastPlay != null &&
+        !v.finishOrder.contains(s.lastPlay!.player);
+    final last = held ?? (previous ? s.lastPlay : v.table.lastOrNull);
+    final showAward =
+        award != null && v.table.isEmpty && !holding && money == null;
+    final highlight =
+        held?.player ?? finished ?? (showAward ? award.player : last?.player);
+    Widget sideSeat(String player) {
+      final hand = result ? v.leftovers[player] : null;
+      final seat = _Seat(s, v, player, highlight == player, wide: hand != null);
+      if (hand == null) return seat;
+      return SizedBox(
+        width: 176,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            seat,
+            const SizedBox(height: 5),
+            _RevealedCards(player, hand, side: true),
+          ],
+        ),
+      );
+    }
+
+    final flash = held ?? announced;
+    // The final hand gets its burst with the cards. Its later payout
+    // only announces points, never the same combination a second time.
+    final burst = holding || finished != null
+        ? flash?.play.bomb
+        : money?.bomb ?? flash?.play.bomb;
+    final bannerAtBottom = last?.player == id(2);
+    Widget ribbon(Widget child) => Align(
+      alignment: bannerAtBottom ? Alignment.bottomCenter : Alignment.topCenter,
+      child: SizedBox(height: 50, child: child),
+    );
     return Column(
       children: [
         SizedBox(
           height: 60,
           child: Row(
             children: [
-              Expanded(child: TableScoreboard(v, award, () => bill(c, s))),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 303,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: IgnorePointer(
+                            ignoring: beforeScore != null,
+                            child: TableScoreboard(
+                              beforeScore ?? v,
+                              showAward ? award : null,
+                              () => bill(c, s),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        PotScore(v.pendingScore),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               _Seat(s, v, id(2), highlight == id(2), wide: true),
               Expanded(
                 child: Row(
@@ -91,14 +264,26 @@ class _GameTableState extends State<GameTable> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             if (result)
-                              label('本局结束', color: gold, bold: true, size: 18)
+                              label(
+                                reveal
+                                    ? '本局结束'
+                                    : holding
+                                    ? '最后一手'
+                                    : money != null
+                                    ? '喜钱到账'
+                                    : '本轮结算',
+                                color: gold,
+                                bold: true,
+                                size: 18,
+                              )
                             else
                               _TurnTime(s),
-                            label(
-                              '第 ${v.game} 局 · ${v.trick} 轮 · ${s.direction}',
-                              size: 12,
-                              color: muted,
-                            ),
+                            if (!result)
+                              label(
+                                '第 ${v.game} 局 · ${v.trick} 轮',
+                                color: muted,
+                                size: 14,
+                              ),
                           ],
                         ),
                       ),
@@ -125,68 +310,153 @@ class _GameTableState extends State<GameTable> {
             ],
           ),
         ),
+        if (result && v.leftovers.containsKey(id(2)))
+          _RevealedCards(id(2), v.leftovers[id(2)]!),
         Expanded(
           child: Row(
             children: [
-              _Seat(s, v, id(1), highlight == id(1)),
+              sideSeat(id(1)),
               const SizedBox(width: 7),
               Expanded(
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    const CustomPaint(
-                      size: Size.square(138),
-                      painter: Medallion(),
-                    ),
-                    if (!showAward)
+                    if (burst != null)
                       Positioned.fill(
-                        child: _Trick(s, v, last, previous, award),
+                        key: ValueKey((
+                          'burst',
+                          v.game,
+                          flash?.cards.first.id ?? money?.cardIds.firstOrNull,
+                        )),
+                        child: BombEffect(burst),
                       ),
-                    if (award != null)
-                      Positioned.fill(
-                        key: ValueKey((v.game, award.trick)),
-                        child: IgnorePointer(
-                          child: TweenAnimationBuilder<double>(
-                            tween: Tween(begin: 0, end: 1),
-                            duration: scoreNoticeDuration,
-                            onEnd: () {
-                              if (recent == award) {
-                                setState(() {
-                                  recent = null;
-                                  finisher = null;
-                                });
-                              }
-                            },
-                            builder: (_, t, child) => Opacity(
-                              opacity: ((1 - t) * 8).clamp(0, 1),
-                              child: Transform.scale(
-                                scale:
-                                    .91 +
-                                    .09 *
-                                        Curves.easeOutCubic.transform(
-                                          (t * 9).clamp(0, 1),
-                                        ),
-                                child: child,
+                    // Keep the card entrance mounted when siblings (burst,
+                    // reward, banner) appear or expire on either side.
+                    if (reveal)
+                      TweenAnimationBuilder<double>(
+                        duration: const Duration(milliseconds: 2500),
+                        tween: Tween(begin: 1, end: 0),
+                        onEnd: settle,
+                        builder: (_, value, child) => SizedBox(
+                          width: 144,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              child!,
+                              const SizedBox(height: 9),
+                              LinearProgressIndicator(
+                                value: value,
+                                minHeight: 3,
+                                color: gold,
+                                backgroundColor: deep,
                               ),
-                            ),
-                            child: !showAward
-                                ? const SizedBox.shrink()
-                                : finished == null
-                                ? RoundNotice(award)
-                                : _FinishNotice(s, v, finished, award),
+                            ],
                           ),
+                        ),
+                        child: Command(
+                          '查看结算',
+                          settle,
+                          tone: Tone.amber,
+                          width: 144,
+                          height: 43,
+                        ),
+                      ),
+                    if (!reveal &&
+                        !holding &&
+                        !showAward &&
+                        (money == null || v.table.isNotEmpty))
+                      Positioned.fill(
+                        key: const ValueKey('trick-cards'),
+                        child: _Trick(v, last, previous: previous),
+                      ),
+                    if (held != null)
+                      effect(
+                        _Trick(v, held),
+                        ('last', v.game, held.cards.first.id),
+                        lastPlayDuration,
+                        () {
+                          _finishes.removeAt(0);
+                        },
+                      )
+                    else if (money != null) ...[
+                      effect(
+                        v.table.isEmpty
+                            ? BonusNotice(
+                                money,
+                                compact: false,
+                                pointsOnly: finished != null,
+                              )
+                            : ribbon(BonusNotice(money, compact: true)),
+                        ('bonus', money),
+                        bonusNoticeDuration,
+                        () {
+                          bonus = null;
+                          if (recent == null) beforeScore = null;
+                        },
+                      ),
+                    ] else ...[
+                      if (award != null)
+                        effect(
+                          !showAward
+                              ? const SizedBox.shrink()
+                              : finished == null
+                              ? RoundNotice(award)
+                              : _FinishNotice(s, v, finished, award),
+                          ('award', v.game, award.trick),
+                          scoreNoticeDuration,
+                          () {
+                            recent = null;
+                            finisher = null;
+                            beforeScore = null;
+                          },
+                        ),
+                    ],
+                    if (flash != null &&
+                        (holding || money == null && !showAward && !previous))
+                      effect(
+                        ribbon(PlayBanner(flash.play)),
+                        ('played', v.game, flash.cards.first.id),
+                        switch (flash.play.pattern) {
+                          Pattern.single => const Duration(milliseconds: 600),
+                          Pattern.pair ||
+                          Pattern.triple => const Duration(milliseconds: 850),
+                          Pattern.bomb
+                              when burst == Bomb.eight ||
+                                  burst == Bomb.fourJokers =>
+                            lastPlayDuration,
+                          _ => playNoticeDuration,
+                        },
+                        () {
+                          if (flash == announced) announced = null;
+                        },
+                      ),
+                    if (award != null &&
+                        !showAward &&
+                        !holding &&
+                        money == null &&
+                        v.table.isNotEmpty)
+                      Positioned(
+                        left: 0,
+                        bottom: 4,
+                        child: label(
+                          '上轮 ${award.team.label} ${award.amount}',
+                          size: 15,
+                          bold: true,
+                          color: award.color,
                         ),
                       ),
                   ],
                 ),
               ),
               const SizedBox(width: 7),
-              _Seat(s, v, id(3), highlight == id(3)),
+              sideSeat(id(3)),
             ],
           ),
         ),
+        if (result && v.leftovers.containsKey(v.player))
+          _RevealedCards(v.player, v.leftovers[v.player]!),
         SizedBox(
-          height: 172,
+          height: result ? 62 : 172,
           child: result
               ? Center(
                   child: _Seat(
@@ -202,8 +472,6 @@ class _GameTableState extends State<GameTable> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      label(s.notice, size: 15, color: mint),
-                      const SizedBox(height: 10),
                       label(
                         '${v.turn} 正在出牌…',
                         size: 22,
@@ -217,6 +485,48 @@ class _GameTableState extends State<GameTable> {
               ? _Handoff(s, v)
               : _Hand(s, v, key: ValueKey((s, v.game, v.player))),
         ),
+      ],
+    );
+  }
+}
+
+/// A seat keeps its own cards throughout the last play and settlement.
+class _RevealedCards extends StatelessWidget {
+  const _RevealedCards(this.player, this.hand, {this.side = false});
+  final String player;
+  final List<PlayingCard> hand;
+  final bool side;
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = hand.toList()
+      ..sort((a, b) {
+        final rank = b.rank.index.compareTo(a.rank.index);
+        if (rank != 0) return rank;
+        return (b.suit?.index ?? 0).compareTo(a.suit?.index ?? 0);
+      });
+    final dense = side && cards.length > 18;
+    final width = switch (cards.length) {
+      > 18 when side => 17.5,
+      > 12 when side => 22.0,
+      > 22 => 23.0,
+      _ => 28.0,
+    };
+    return Wrap(
+      key: ValueKey('leftovers-$player'),
+      alignment: WrapAlignment.center,
+      spacing: 2,
+      runSpacing: 3,
+      children: [
+        for (final card in cards)
+          Semantics(
+            label: cardName(card),
+            child: SizedBox(
+              width: width,
+              height: dense ? 36 : 46,
+              child: Face(card, full: false, corner: width - 2),
+            ),
+          ),
       ],
     );
   }
@@ -374,36 +684,21 @@ class _TurnTimeState extends State<_TurnTime> {
 }
 
 class _Trick extends StatelessWidget {
-  const _Trick(this.s, this.v, this.last, this.previous, this.recent);
-  final RoundScore? recent;
-  final LocalSession s;
+  const _Trick(this.v, this.last, {this.previous = false});
   final GameView v;
   final TablePlay? last;
   final bool previous;
-
   @override
   Widget build(BuildContext context) {
     final play = last;
-    final score = PotScore(v.pendingScore, recent: recent);
     if (play == null) {
-      return Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          score,
-          const SizedBox(height: 7),
-          label(
-            v.turn == v.player ? '自由出牌' : '${v.turn} 先出',
-            size: 25,
-            brush: true,
-            color: paper,
-            space: 2,
-          ),
-          if (!s.covered)
-            Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: label(s.notice, color: s.winFlash ? gold : mint, size: 13),
-            ),
-        ],
+      return Center(
+        child: label(
+          v.turn == v.player ? '自由出牌' : '${v.turn} 先出',
+          size: 29,
+          brush: true,
+          space: 2,
+        ),
       );
     }
     final side = (v.seats.indexOf(play.player) - v.seats.indexOf(v.player)) % 4;
@@ -413,46 +708,15 @@ class _Trick extends StatelessWidget {
       Offset(0, -1),
       Offset(1, 0),
     ][side];
-    final bot = s.computers.contains(play.player);
-    final who = side == 0
-        ? '我'
-        : bot
-        ? play.player.replaceFirst('AI·', '')
-        : play.player;
     final cards = play.cards.toList()
       ..sort((a, b) => a.rank.index.compareTo(b.rank.index));
-    final call = v.callFor(play.player);
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth;
         final horizontal = side.isOdd;
-        final area = width - (horizontal ? 133 : 15);
-        final dx = origin.dx * 19;
-        final cardY = (box.maxHeight - 68) / 2;
-        final mark = Container(
-          constraints: BoxConstraints(maxWidth: width * .63),
-          padding: const EdgeInsets.fromLTRB(3, 2, 12, 2),
-          decoration: panel(
-            radius: 20,
-            color: const Color(0xf83e321d),
-            border: gold,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Portrait(s.face(play.player), d: 26),
-              const SizedBox(width: 7),
-              Flexible(
-                child: label(
-                  "${previous ? '上轮 · ' : ''}${bot ? 'AI · ' : ''}$who  ·  ${playName(play.play)}",
-                  size: 15,
-                  color: gold,
-                  bold: true,
-                ),
-              ),
-            ],
-          ),
-        );
+        final area = width - (horizontal ? 110 : 20);
+        final dx = origin.dx * 10;
+        final cardY = side == 2 ? box.maxHeight - 68 - 51 : 51.0;
         return Stack(
           alignment: Alignment.center,
           clipBehavior: Clip.none,
@@ -462,67 +726,34 @@ class _Trick extends StatelessWidget {
               left: (width - area) / 2 + dx,
               width: area,
               height: 68,
-              child: TweenAnimationBuilder<double>(
-                key: ValueKey((
-                  v.game,
-                  v.trick,
-                  play.player,
-                  play.cards.first.id,
-                )),
-                tween: Tween(begin: 0, end: 1),
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeOutCubic,
-                builder: (_, k, child) => Transform.translate(
-                  offset:
-                      Offset(origin.dx * width * .26, origin.dy * 48) * (1 - k),
-                  child: Transform.scale(scale: .67 + .33 * k, child: child),
-                ),
-                child: Spread(cards, height: 68, maxStep: 48),
-              ),
-            ),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  score,
-                  if (side != 2) Flexible(child: mark),
-                  if (side == 2 && call != null)
-                    Flexible(child: _Warning(v.remaining[play.player]!)),
-                ],
-              ),
-            ),
-            if (side == 2) Positioned(bottom: 1, child: mark),
-            if (side != 2 && side != 0)
-              Positioned(
-                bottom: 3,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: call != null
-                      ? _Warning(v.remaining[play.player]!)
-                      : label(
-                          s.winFlash || v.passed.isNotEmpty
-                              ? s.notice
-                              : v.turn == v.player
-                              ? '轮到你了'
-                              : '等待 ${v.turn} 出牌',
-                          color: s.winFlash ? gold : mint,
-                          size: 14,
-                          bold: true,
+              child: previous
+                  ? Spread(cards, height: 68, maxStep: 48)
+                  : TweenAnimationBuilder<double>(
+                      key: ValueKey((v.game, play.player, play.cards.first.id)),
+                      tween: Tween(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, k, child) => Transform.translate(
+                        offset:
+                            Offset(origin.dx * width * .26, origin.dy * 48) *
+                            (1 - k),
+                        child: Transform.scale(
+                          scale: .67 + .33 * k,
+                          child: child,
                         ),
-                ),
-              ),
-            if (side == 0 && call != null)
-              Positioned(
-                left: 6,
-                bottom: 4,
-                child: _Warning(v.remaining[play.player]!),
+                      ),
+                      child: Spread(cards, height: 68, maxStep: 48),
+                    ),
+            ),
+            if (previous)
+              Align(
+                alignment: side == 2
+                    ? Alignment.bottomCenter
+                    : Alignment.topCenter,
+                child: label('上轮', size: 19, bold: true, color: muted),
               ),
             Align(
-              alignment: Alignment(origin.dx, origin.dy),
+              alignment: Alignment(origin.dx, horizontal ? 0.18 : origin.dy),
               child: Semantics(
                 label: '出牌人：${play.player}',
                 child: RotatedBox(
@@ -531,11 +762,12 @@ class _Trick extends StatelessWidget {
                   child: CustomPaint(
                     size: Size(
                       horizontal
-                          ? (width - (48 * cards.length).clamp(0, area)) / 2 -
-                                dx.abs() -
-                                3
-                          : 33,
-                      horizontal ? 34 : 32,
+                          ? ((width - (48 * cards.length).clamp(0, area)) / 2 -
+                                    dx.abs() -
+                                    3)
+                                .clamp(35.0, 90.0)
+                          : 23,
+                      horizontal ? 32 : 26,
                     ),
                     painter: const _Pointer(),
                   ),
@@ -560,7 +792,7 @@ class _Pointer extends CustomPainter {
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    final tail = Rect.fromLTWH(0, h * .39, w * .8, h * .22);
+    final tail = Rect.fromLTWH(0, h * .40, w * .8, h * .20);
     c.drawRRect(
       RRect.fromRectAndRadius(tail, const Radius.circular(5)),
       Paint()
@@ -598,44 +830,11 @@ class _Warning extends StatelessWidget {
   const _Warning(this.count);
   final int count;
   @override
-  Widget build(BuildContext context) {
-    final single = count == 1;
-    final bg = single ? const Color(0xffbd302a) : const Color(0xffffba4e);
-    final fg = single ? Colors.white : const Color(0xff432208);
-    return Semantics(
-      liveRegion: true,
-      child: TweenAnimationBuilder<double>(
-        key: ValueKey(count),
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 950),
-        builder: (_, v, child) => Transform.scale(
-          scale: 1 + .12 * (1 - v) * ((v * 6).round().isEven ? 1 : 0),
-          child: child,
-        ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xffffe3a5)),
-            boxShadow: [
-              BoxShadow(color: bg.withValues(alpha: .38), blurRadius: 8),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.warning_rounded, color: fg, size: 15),
-              const SizedBox(width: 3),
-              Flexible(
-                child: label('仅剩 $count 张', size: 14, color: fg, bold: true),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    label: '仅剩 $count 张',
+    child: CallBadge(count == 1 ? HandCall.single : HandCall.pair),
+  );
 }
 
 class _Seat extends StatelessWidget {
@@ -651,103 +850,99 @@ class _Seat extends StatelessWidget {
     final n = v.remaining[id]!;
     final active = id == v.turn;
     final ai = s.computers.contains(id);
-    final warning = n == 1 || n == 2;
+    final discarded = n == 0 && !v.finishOrder.contains(id);
+    final left = v.leftovers[id]?.length;
     final edge = played
         ? gold
         : active
-        ? const Color(0xff74ffcc)
-        : line;
-    final discarded = n == 0 && !v.finishOrder.contains(id);
-    final status = discarded
-        ? '本局结束'
-        : n == 0
-        ? '第 ${v.finishOrder.indexOf(id) + 1} 名'
-        : active
-        ? '轮到出牌'
-        : played
-        ? '刚出牌'
-        : v.passed.contains(id)
-        ? '已过牌'
-        : wide
-        ? '队友'
-        : '对手';
-    final avatar = Portrait(s.face(id), ai: ai, tint: tint, d: wide ? 42 : 48);
+        ? mint
+        : tint;
+    final name = ai ? id.replaceFirst('AI·', '') : id;
+    final avatar = Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        if (active || played)
+          Container(
+            width: wide ? 55 : 64,
+            height: wide ? 55 : 64,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: edge, width: 2.3),
+              boxShadow: [
+                BoxShadow(color: edge.withValues(alpha: .46), blurRadius: 13),
+              ],
+            ),
+          ),
+        Portrait(s.face(id), ai: ai, tint: tint, d: wide ? 46 : 55),
+        if (v.passed.contains(id))
+          Positioned(
+            left: -9,
+            top: -4,
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: deep,
+                border: Border.all(color: muted),
+              ),
+              child: label('过', size: 15, bold: true),
+            ),
+          ),
+      ],
+    );
     final title = label(
-      "${ai ? id.replaceFirst('AI·', '') : id} · ${team.label}",
+      '$name · ${team.label}',
+      size: 15,
       color: tint,
       bold: true,
-      size: 14,
     );
-    final count = warning
+    final count = n == 1 || n == 2
         ? _Warning(n)
         : label(
             discarded
-                ? '未走完'
+                ? (left == null ? '未走完' : '余牌 $left 张')
                 : n == 0
-                ? '已走完'
-                : '剩 $n 张',
-            size: 15,
-            color: paper,
+                ? '第 ${v.finishOrder.indexOf(id) + 1} 名'
+                : '$n 张',
+            size: 18,
+            color: n == 0 ? gold : paper,
             bold: true,
           );
-    final hint = label(
-      status,
-      color: played
-          ? gold
-          : active
-          ? mint
-          : muted,
-      size: 12,
-      bold: active || played,
-    );
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      width: wide ? 214 : 120,
-      height: wide ? 58 : 134,
-      padding: EdgeInsets.symmetric(
-        horizontal: wide ? 7 : 5,
-        vertical: wide ? 2 : 5,
-      ),
-      decoration: BoxDecoration(
-        color: played
-            ? const Color(0xff473a23)
-            : active
-            ? const Color(0xff125744)
-            : const Color(0xe2082c2e),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: edge, width: played || active ? 2 : 1),
-        boxShadow: played || active
-            ? [BoxShadow(color: edge.withValues(alpha: .24), blurRadius: 14)]
-            : [],
-      ),
-      child: wide
-          ? Row(
-              children: [
-                avatar,
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      title,
-                      const SizedBox(height: 2),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          Flexible(flex: 2, child: count),
-                          const SizedBox(width: 3),
-                          Flexible(child: hint),
-                        ],
-                      ),
-                    ],
+    return Semantics(
+      label: active ? '轮到 $id 出牌' : null,
+      child: SizedBox(
+        width: wide ? 193 : 99,
+        height: wide ? 58 : 132,
+        child: wide
+            ? Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(width: 56, child: avatar),
+                  const SizedBox(width: 9),
+                  Flexible(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        title,
+                        const SizedBox(height: 3),
+                        Flexible(child: count),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            )
-          : Column(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [avatar, const SizedBox(height: 2), title, count, hint],
-            ),
+                ],
+              )
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(height: 66, child: Center(child: avatar)),
+                  const SizedBox(height: 6),
+                  title,
+                  const SizedBox(height: 4),
+                  count,
+                ],
+              ),
+      ),
     );
   }
 }
@@ -760,7 +955,7 @@ class _Handoff extends StatelessWidget {
   Widget build(BuildContext c) => Center(
     child: Container(
       width: 550,
-      height: 146,
+      height: 100,
       decoration: panel(
         color: const Color(0xff09272b),
         border: gold,
@@ -770,21 +965,13 @@ class _Handoff extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          TweenAnimationBuilder<double>(
-            duration: const Duration(milliseconds: 340),
-            tween: Tween(begin: s.winFlash ? 0.6 : 1, end: 1),
-            builder: (c, n, w) => Transform.scale(scale: n, child: w),
-            child: label(
-              s.notice,
-              size: s.winFlash ? 19 : 15,
-              color: s.winFlash ? gold : mint,
-              bold: s.winFlash,
-            ),
-          ),
-          const Divider(height: 20, color: line),
           Row(
             children: [
               Portrait(s.face(v.player), d: 42),
+              if (v.callFor(v.player) != null) ...[
+                const SizedBox(width: 6),
+                _Warning(v.remaining[v.player]!),
+              ],
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -796,12 +983,6 @@ class _Handoff extends StatelessWidget {
                           : '请交给  ${v.player}',
                       size: 21,
                       bold: true,
-                    ),
-                    const SizedBox(height: 4),
-                    label(
-                      s.awaitingReveal ? '查看手牌后开始计时' : '轮到你时再看牌',
-                      size: 13,
-                      color: muted,
                     ),
                   ],
                 ),
@@ -897,12 +1078,8 @@ class _HandState extends State<_Hand> {
         s.myMove &&
         play != null &&
         (v.freeLead || play.beats(v.table.last.play, v.rules));
-    final description = !s.myMove
-        ? '等待 ${v.turn} 出牌'
-        : s.autoPassing
-        ? '可直接过牌'
-        : pick.isEmpty
-        ? (v.freeLead ? '请选择出牌' : '跟牌或过牌')
+    final description = !s.myMove || s.autoPassing || pick.isEmpty
+        ? null
         : play == null
         ? '牌型无效'
         : valid
@@ -918,71 +1095,43 @@ class _HandState extends State<_Hand> {
           child: Row(
             children: [
               Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  margin: const EdgeInsets.only(right: 6),
-                  decoration: panel(
-                    radius: 12,
-                    color: deep,
-                    border: v.table.lastOrNull?.player == v.player
-                        ? gold
-                        : s.myMove
-                        ? mint
-                        : line,
-                  ),
-                  child: Row(
-                    children: [
-                      Portrait(
-                        s.face(v.player),
-                        d: 36,
-                        tint: team == Team.a ? mint : gold,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (cards.length == 1 || cards.length == 2)
-                              Flexible(child: _Warning(cards.length))
-                            else
-                              label(
-                                '${v.player} · ${team.label}  ${cards.length} 张',
-                                bold: true,
-                                color: team == Team.a ? mint : gold,
-                                size: 14,
-                              ),
+                child: Row(
+                  children: [
+                    Portrait(s.face(v.player), d: 40, tint: teamColor(team)),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (cards.length == 1 || cards.length == 2)
+                            Flexible(child: _Warning(cards.length))
+                          else
                             label(
-                              description,
-                              size: 13,
-                              color: pick.isNotEmpty && !valid
-                                  ? const Color(0xffffaf89)
-                                  : paper,
+                              '${team.label} · ${cards.length} 张',
+                              bold: true,
+                              color: teamColor(team),
+                              size: 17,
                             ),
-                          ],
-                        ),
+                          if (description != null)
+                            Flexible(
+                              child: label(
+                                description,
+                                size: 16,
+                                bold: true,
+                                color: valid ? paper : const Color(0xffffaf89),
+                              ),
+                            )
+                          else if (s.myMove &&
+                              !s.autoPassing &&
+                              cards.length > 2)
+                            label('轮到你', color: mint, bold: true, size: 15),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-              RoundKey(
-                Icons.visibility_off_outlined,
-                '隐藏手牌',
-                () => s.cover(),
-                diameter: 36,
-              ),
-              const SizedBox(width: 6),
-              RoundKey(
-                large ? Icons.view_stream_outlined : Icons.view_agenda_outlined,
-                '切换单双排',
-                () => setState(() => large = !large),
-                diameter: 36,
-              ),
-              const SizedBox(width: 12),
               if (s.autoPassing) ...[
                 Command(
                   '过牌',
@@ -1056,6 +1205,28 @@ class _HandState extends State<_Hand> {
                   size: 18,
                 ),
               ],
+              Expanded(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    RoundKey(
+                      Icons.visibility_off_outlined,
+                      '隐藏手牌',
+                      () => s.cover(),
+                      diameter: 36,
+                    ),
+                    const SizedBox(width: 8),
+                    RoundKey(
+                      large
+                          ? Icons.view_stream_outlined
+                          : Icons.view_agenda_outlined,
+                      '切换单双排',
+                      () => setState(() => large = !large),
+                      diameter: 36,
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

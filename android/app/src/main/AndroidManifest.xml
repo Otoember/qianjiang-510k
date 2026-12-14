@@ -2,12 +2,12 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
-        android:label="潜江510K"
+        android:label="${gameLabel}"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
-            android:name=".MainActivity"
+            android:name="com.qianjiang.qianjiang_510k.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""

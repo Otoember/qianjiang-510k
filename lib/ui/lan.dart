@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
+import '../edition.dart';
 import '../network/discovery.dart';
 import '../network/invitation.dart';
 import '../network/room.dart';
@@ -10,6 +11,7 @@ import '../network/server.dart';
 import 'kit.dart';
 
 void roomDialog(BuildContext c, LocalSession session, {required bool host}) {
+  if (!session.canHost && host) return;
   sheet<void>(
     c,
     host ? '创建房间' : '加入房间',
@@ -211,7 +213,7 @@ class _ConnectState extends State<_Connect> {
               for (final (value, icon, text) in [
                 (_Mode.wifi, Icons.wifi_rounded, '同一 Wi-Fi'),
                 (_Mode.remote, Icons.public_rounded, '远程联机'),
-                (_Mode.shared, Icons.groups_rounded, '共用设备'),
+                if (!memberOnly) (_Mode.shared, Icons.groups_rounded, '共用设备'),
               ])
                 Expanded(
                   child: Padding(

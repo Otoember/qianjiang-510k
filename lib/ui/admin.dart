@@ -118,7 +118,8 @@ class _AdminState extends State<_Admin> {
                         d?.label ?? '空位',
                         () => setState(() => choices[i] = d),
                         height: 33,
-                        size: 14,
+                        size: 15,
+                        fontFamily: 'QJDifficulty',
                         tone: choices[i] == d
                             ? (d == null ? Tone.teal : Tone.amber)
                             : Tone.glass,

@@ -1,4 +1,7 @@
+import '../next/omni_ai.dart';
+import '../next/public_ai.dart';
 import '../qianjiang_510k.dart';
+import 'strategy.dart';
 
 enum Difficulty {
   easy('入门'),
@@ -12,10 +15,40 @@ enum Difficulty {
 /// Keys are player identities, not seat numbers. They survive random seating.
 class ComputerSeats {
   final levels = <String, Difficulty>{};
+  final _plans = <(String, String), TeamPlan>{};
   bool fast = false;
   Duration get delay => Duration(milliseconds: fast ? 350 : 1050);
   bool contains(String? player) => levels.containsKey(player);
+
+  /// Only the host may plan a hard bot's turn using the live seat order.
+  /// The four hands stay in this call and never enter a player snapshot.
+  List<int>? decide(GameEngine game) {
+    final id = game.turn!;
+    final level = levels[id];
+    if (level == null) throw StateError('Not a computer seat');
+    final view = game.viewFor(id);
+    if (level == Difficulty.easy) return chooseMove(view, level);
+    if (level == Difficulty.normal) {
+      return publicMove(view, played: game.playedCards);
+    }
+    final team = view.seats.indexOf(id) % 2;
+    final a = view.seats[team], b = view.seats[team + 2];
+    final paired = levels[a] == Difficulty.hard && levels[b] == Difficulty.hard;
+    return omniMove(
+      view,
+      played: game.playedCards,
+      teamPlan: paired
+          ? _plans.putIfAbsent((a, b), () => TeamPlan(a, b))
+          : null,
+      hands: [
+        for (final seat in view.seats)
+          seat == id ? view.ownHand : game.viewFor(seat).ownHand,
+      ],
+    );
+  }
+
   void clear() {
+    _plans.clear();
     levels.clear();
     fast = false;
   }
@@ -48,6 +81,7 @@ class ComputerSeats {
       next[i] = name;
     }
     seats.setAll(0, next);
+    _plans.clear();
     levels
       ..clear()
       ..addAll(updated);
@@ -58,6 +92,7 @@ class ComputerSeats {
     for (final e in levels.entries) e.key: e.value.name,
   };
   void sync(Map<String, dynamic> bots, bool quick) {
+    _plans.clear();
     levels
       ..clear()
       ..addAll(bots.map((k, v) => MapEntry(k, Difficulty.values.byName(v))));
@@ -65,63 +100,38 @@ class ComputerSeats {
   }
 }
 
-/// A deterministic opponent. The only information source is its own GameView.
+/// Single-seat decisions also work without the host's public play history.
 List<int>? chooseMove(GameView v, Difficulty difficulty) {
   if (v.turn != v.player || v.phase != Phase.playing) {
     throw StateError('Not the acting player');
   }
+  if (difficulty != Difficulty.easy) return advancedMove(v);
   final options = suggestions(v);
   if (options.isEmpty) return null;
   List<int> ids(List<PlayingCard> cards) => [for (final c in cards) c.id];
   final first = options.first;
   if (first.length == v.ownHand.length) return ids(first);
-  if (difficulty == Difficulty.easy) {
-    if (v.freeLead) return ids(options.firstWhere((x) => x.length == 1));
-    return ids(first);
+  // Beginners lead small, avoid covering a partner and take simple replies.
+  if (v.freeLead) {
+    final singles = options.where((x) => x.length == 1);
+    return ids(
+      singles.firstWhere(
+        (x) => v.ownHand.where((c) => c.rank == x.first.rank).length < 4,
+        orElse: () => singles.first,
+      ),
+    );
   }
   final me = v.seats.indexOf(v.player);
   final partner = v.seats[(me + 2) % 4];
   if (v.table.lastOrNull?.player == partner) return null;
-  if (difficulty == Difficulty.normal) return ids(first);
-  final groups = <Rank, int>{};
-  for (final c in v.ownHand) {
-    groups[c.rank] = (groups[c.rank] ?? 0) + 1;
-  }
-  final danger = [
-    1,
-    3,
-  ].any((i) => [1, 2].contains(v.remaining[v.seats[(me + i) % 4]]));
-  int cost(List<PlayingCard> cards) {
-    final p = Play.recognize(cards)!;
-    final strength = p.rank?.index ?? 0;
-    final points = cards.fold(0, (n, c) => n + c.points);
-    final used = <Rank, int>{};
-    for (final c in cards) {
-      used[c.rank] = (used[c.rank] ?? 0) + 1;
-    }
-    var value = -cards.length * 18 + strength + points;
-    for (final e in used.entries) {
-      if (groups[e.key]! > e.value) value += groups[e.key]! >= 4 ? 92 : 14;
-    }
-    if (p.bomb != null) {
-      value += 110 + v.rules.bombOrder.indexOf(p.bomb!) * 6;
-      if (v.pendingScore >= 25 && !v.freeLead) value -= 75;
-      if (cards.length >= 6 || p.bomb == Bomb.fourJokers) value -= 85;
-    }
-    if (danger && cards.length <= 2) {
-      value += v.freeLead ? 70 : 12 - strength * 3;
-    }
-    return value;
-  }
-
-  final best = options.reduce((a, b) => cost(b) < cost(a) ? b : a);
-  if (!v.freeLead &&
-      !danger &&
-      v.pendingScore < 10 &&
-      v.ownHand.length > 6 &&
-      Play.recognize(best)!.bomb != null &&
-      best.length < 6) {
+  if (v.pendingScore < 10 &&
+      v.ownHand.length > 8 &&
+      Play.recognize(first)?.bomb != null &&
+      [1, 3].every((step) {
+        final n = v.remaining[v.seats[(me + step) % 4]]!;
+        return n == 0 || n > 4;
+      })) {
     return null;
   }
-  return ids(best);
+  return ids(first);
 }

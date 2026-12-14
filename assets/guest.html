@@ -40,6 +40,45 @@ header>div{width:30%;font-size:13px}.field{flex:1;display:grid;grid-template-col
 .actions button.pass{margin-right:12px;background:#0b3436;color:#f8eacb;border-color:#789e95}
 .actions button.hot{margin-left:16px;padding:9px 24px;font-weight:700;font-size:16px}
 .actions button.caution{background:#432326;color:#ffc1ab;border-color:#ffa28d}
+.table .seat{background:none;border:none;box-shadow:none;font-weight:700}
+.table .on .portrait{box-shadow:0 0 12px #65ffbd;outline:2px solid #65ffbd}
+.table .owner .portrait{box-shadow:0 0 12px #ffc559;outline:2px solid #ffc559}
+.table .alert{font-size:18px;letter-spacing:2px;padding:2px 9px}
+.table .scores{display:flex;align-items:stretch;gap:5px;width:34%}
+.scores>div{display:flex;flex:1;justify-content:space-around;align-items:center;gap:4px;background:#051e23;border:1px solid #50766f;border-radius:11px;padding:3px 6px}
+.scores span{white-space:nowrap;font-size:clamp(12px,1.7vw,16px);font-weight:700;color:#8aebcd}
+.scores span+span{color:#ffda91}
+.scores b{display:block;font-size:clamp(16px,2.3vw,25px);color:#fff1cf;line-height:1.15}
+.scores .pot{flex:0 0 29%}
+.scores .pot span,.scores .pot b{color:#a4dccc}
+.scores .pot.active{background:#49331b;border-color:#ffda91}
+.scores .pot.active span,.scores .pot.active b{color:#ffda91}
+.table header>div:last-child{width:34%}
+.banner{display:inline-block;color:#fff2d2;padding:4px 20px;font-size:clamp(18px,3vw,32px);line-height:1.2;background:linear-gradient(90deg,transparent,#07292b 17% 83%,transparent);animation:award .22s ease-out}
+.banner.hot{background:linear-gradient(90deg,transparent,#9e2e14 17% 83%,transparent);color:#ffdf8b}
+.table .banner.soft,.table .banner.light{font-size:20px;background:none;animation:none}
+.table .banner.light{font-size:23px;color:#bffbe3}
+.table .banner.crown{background:linear-gradient(90deg,transparent,#993010 15% 85%,transparent);color:#ffed9d;text-shadow:0 2px #652808;box-shadow:inset 0 2px #ffc957,inset 0 -2px #ffc957}
+.banner.crown::before,.banner.crown::after{content:'✦';color:#fff0a1;margin:0 8px}
+.flare{position:relative;isolation:isolate}
+.flare::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:50%;background:repeating-conic-gradient(#ffe28488 0deg 2deg,transparent 3deg 15deg),radial-gradient(ellipse,#ffbc30aa,#ff751866 60%,transparent 70%);box-shadow:0 0 15px #ffc957;animation:pulse 1.5s ease-out forwards}
+.banner,.flare::before{animation-delay:var(--elapsed,0ms)}
+@keyframes pulse{0%{opacity:0;transform:scale(.25)}25%{opacity:1}100%{opacity:0;transform:scale(1.05)}}
+@media(prefers-reduced-motion:reduce){.flare::before{display:none}}
+.table .trick .cards{margin:5px auto}
+.table .trick .cards .card{min-width:0}
+@media(max-height:380px){.table .banner{font-size:19px;padding:2px 12px}.table .trick .cards{margin:1px auto}}
+@keyframes award{from{transform:scale(.8);opacity:.4}}
+.unplayed{display:flex;justify-content:center;flex-wrap:wrap;gap:2px;margin-top:4px}
+.unplayed .card{width:clamp(17px,2.65vw,26px);height:38px;padding:2px 0;font-size:15px}
+.unplayed .joker{font-size:7px}
+.unplayed .chosen{transform:none;background:white}
+.summary{width:min(100%,750px)}
+.summary .side{border:1px solid #508d86;border-radius:14px;background:#ffffff08;padding:9px;overflow-wrap:anywhere;font-size:clamp(12px,2vw,16px)}
+.summary .side.win{border-color:#ffda91;background:#ffda9118}
+.summary .side b{font-size:1.9em;margin:0 10px;color:inherit}
+.summary .side:first-child h3{color:#7de8ca}
+.summary .side:last-child h3{color:#ffda91}
 </style></head>
 <body><main id="app" class="center"></main><div id="alert" hidden></div>
 <script>
@@ -83,7 +122,54 @@ function login(msg){
 }
 function send(op,data={}){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({op,seq:++seq,epoch:state.epoch,revision:state.revision,...data}))}
 let turnEnd=0,confirmPass=false;
-let finisher=null,finishTimer;
+let finisher=null,finishTimer,show=null,queue=[],oldScores=null;
+function clearShow(){
+ clearTimeout(finishTimer);finisher=null;show=null;queue=[];oldScores=null;
+}
+function advance(){
+ show=queue.shift();
+ if(!show){clearShow();return}
+ show.started=performance.now();
+ finishTimer=setTimeout(()=>{advance();if(!stop&&state&&ws?.readyState===1)draw()},show.ms);
+}
+const playNames={single:'单张',pair:'对子',triple:'坎',four:'四炸',five:'五炸',six:'六炸',seven:'七炸',eight:'八炸',joker:'王炸',fourJokers:'双王炸',mixed510k:'杂色510K',clubs510k:'梅花510K',spades510k:'黑桃510K',diamonds510k:'方块510K',hearts510k:'红心510K'};
+function playName(p){
+ if(p.kind==='pairRun')return p.groups===2?'两组连对':'三组连对';
+ if(p.kind==='tripleRun')return p.groups===2?'两组连坎':'三组连坎';
+ return playNames[p.kind]||'';
+}
+function handCall(n){return n===1?'报单':n===2?'报双':''}
+function effects(prev,m){
+ const next=m.view;
+ const reveal=()=>{if(m.stage==='result'&&Object.keys(next?.leftovers||{}).length)queue.push({type:'reveal',ms:2500})};
+ if(!prev||!next||state.match!==m.match||prev.game!==next.game||m.stage==='room'){clearShow();reveal();if(queue.length)advance();return}
+ const end=!prev.result&&next.result, closed=end||next.trick!==prev.trick;
+ const bonus=next.scores.findIndex((x,i)=>x.bomb>prev.scores[i].bomb);
+ const play=next.table.at(-1),fresh=play&&play.ids[0]!==prev.table.at(-1)?.ids[0];
+ const justOut=next.order.length>prev.order.length && next.order.at(-1)===m.last?.by;
+ if(fresh||bonus>=0||justOut||closed&&show?.type==='play'){
+  // A quick lead must not erase a finisher's cards.
+  if(show?.type==='last'){
+   queue=queue.filter(item=>item.type==='last');
+   finisher=null;oldScores=null;
+  }else clearShow();
+ }
+ if(!closed&&bonus<0){
+  if(fresh){queue.push({type:'play',ms:play.kind==='single'?600:play.kind==='pair'||play.kind==='triple'?850:1100});if(!show)advance()}
+  return;
+ }
+ oldScores??=prev.scores;
+ if(justOut)queue.push({type:'last',ms:1500,play:m.last});
+ if(bonus>=0)queue.push({type:'bonus',ms:1600,pointsOnly:justOut,who:m.last?.by,team:bonus,points:next.scores[bonus].bomb-prev.scores[bonus].bomb});
+ if(closed){
+  finisher=next.order.length>prev.order.length?next.order.at(-1):null;
+  const winner=finisher||next.turn,index=m.seats.indexOf(winner)%2;
+  if(index>=0)queue.push({type:'round',ms:1800,team:index,points:next.scores[index].grab-prev.scores[index].grab});
+ }
+ if(end)reveal();
+ if(!show)advance();
+}
+
 function updateClock(){
  const el=document.getElementById('turnClock');
  if(!el||!state)return;
@@ -107,12 +193,7 @@ function connect(){
  turnEnd=performance.now()+(m.turnMs||0);
  if(state&&state.revision===m.revision&&!m.sync)return;
  const prev=state?.view, next=m.view;
- if(!prev||!next||state.match!==m.match||prev.game!==next.game||m.stage==='room'||next.table.length){
-  clearTimeout(finishTimer);finisher=null;
- }else if(next.order.length>prev.order.length){
-  clearTimeout(finishTimer);finisher=next.order[next.order.length-1];
-  finishTimer=setTimeout(()=>{finisher=null;if(!stop&&ws===sock&&sock.readyState===1)draw()},1800);
- }
+ effects(prev,m);
  if(!prev||!next||m.stage!=='table'||state.match!==m.match||prev.game!==next.game||
     prev.hand.length!==next.hand.length||(prev.turn===name&&next.turn!==name))pick.clear();
  hint=0;confirmPass=false;
@@ -171,37 +252,75 @@ function draw(){
  if(request||s.swapNote)write('div',request?'其他玩家正在申请换座':s.swapNote,p);
  const ready=s.ready.includes(name);btn(ready?'取消准备':'准备',p,()=>send('ready',{value:!ready}),'hot');
  if(!v)btn('离座',p,()=>send('leave'));write('small',' 等待房主开局',p);return}
- if(s.stage==='result'&&!finisher){
- const p=write('div','',app,'panel'),out={teamA:'甲队胜',teamB:'乙队胜',draw:'平局'};
+ if(s.stage==='result'&&!show){
+ const p=write('div','',app,'panel summary'),out={teamA:'甲队胜',teamB:'乙队胜',draw:'平局'};
  write('h2','第 '+v.game+' 局 · '+out[v.result],p);
- v.scores.forEach((x,j)=>{write('h3',team(j)+'　'+x.total+' 分　累计 '+x.sum,p);write('p','抓分 '+x.grab+'　喜钱 '+x.bomb+'　走牌 '+x.finish,p)});
+ const tally=write('div','',p,'grid');
+ v.scores.forEach((x,j)=>{
+  const side=write('div','',tally,'side'+(v.result===['teamA','teamB'][j]?' win':''));
+  const headline=write('h3',team(j),side);write('b',x.total,headline);headline.append('累计 '+x.sum);
+  write('div',s.seats[j]+' · '+s.seats[j+2],side);
+  write('p','抓牌分 '+x.grab+'　喜钱 '+x.bomb+'　走牌奖励 '+x.finish,side);
+ });
  write('p','走牌顺序　'+v.order.join(' → '),p);
  write('strong',v.matchResult?'比赛结束 · '+out[v.matchResult]:'等待房主安排下一局',p);return}
  app.className='table';
  function seat(j,parent){
- const n=s.seats[j],count=v.remaining[n],a=player(n,parent,'seat'+(n===v.turn?' on':'')+((finisher||last?.by)===n?' owner':''));
+ const n=s.seats[j],count=v.remaining[n],a=player(n,parent,'seat'+(n===v.turn?' on':'')+((last?.by||finisher)===n?' owner':''));
  a.append(' · '+team(j));
- if(s.stage==='result'){write('div',v.order.includes(n)?'已走完':'未走完',a);return}
- write('div',count===0?'已走完':(count<=2?'⚠ 仅剩 ':'剩 ')+count+' 张'+(v.passed.includes(n)?' · 已过牌':n===v.turn?' · 出牌中':''),a,count>0&&count<=2?'alert'+(count===1?' one':''):'')}
- const last=v.table[v.table.length-1];
- const top=write('header','',app,'flex');write('div',v.scores.map((x,j)=>team(j)+' '+x.total).join('　'),top);seat(at(2),top);
- const info=write('div','第 '+v.game+' 局 · 第 '+v.trick+' 轮',top);
- const countdown=write('strong','',info);countdown.id='turnClock';countdown.style.cssText='display:block;font-size:18px';updateClock();
+ if(s.stage==='result'){
+  const hand=v.leftovers?.[n];
+  write('div',v.order.includes(n)?'第 '+(v.order.indexOf(n)+1)+' 名':hand?.length?'余牌 '+hand.length+' 张':'未走完',a);
+  if(hand?.length){
+   const box=write('div','',a,'unplayed');
+   [...hand].sort((x,y)=>rank(y)-rank(x)||y%4-x%4).forEach(id=>card(id,box));
+  }
+  return
+ }
+ write('div',count===0?'已走完':(handCall(count)||count+' 张')+(v.passed.includes(n)?' · 过':''),a,handCall(count)?'alert'+(count===1?' one':''):'')}
+ const live=v.table.at(-1);
+ const last=show?.type==='last'?show.play:live;
+ const top=write('header','',app,'flex'),scores=write('div','',top,'scores');
+ const totals=write('div','',scores);
+ (oldScores||v.scores).forEach((x,j)=>write('b',x.total,write('span',team(j),totals)));
+ const pot=write('div','',scores,v.pending?'pot active':'pot');
+ write('b',v.pending,write('span','桌面分',pot));
+ seat(at(2),top);
+ const info=write('div','第 '+v.game+' 局 · '+v.trick+' 轮',top);
+ if(s.stage==='result')write('div','本局结束',info);
+ else{const countdown=write('strong','',info);countdown.id='turnClock';countdown.style.cssText='display:block;font-size:18px';updateClock()}
  const field=write('div','',app,'field');seat(at(1),field);
  const mid=write('div','',field);
- if(finisher){
-  mid.className='trick finish d'+((s.seats.indexOf(finisher)-i+4)%4);
-  player(finisher,mid,'played').append(' 已走完 · 第 '+v.order.length+' 名');
+ if(show?.type==='reveal'){
+  btn('查看结算',mid,()=>{clearShow();draw()},'hot');
+ }else if(show?.type==='round'){
+  if(finisher){
+    mid.className='trick finish d'+((s.seats.indexOf(finisher)-i+4)%4);
+    player(finisher,mid,'played').append(' 已走完 · 第 '+v.order.length+' 名');
+  }
+  write('h2',team(show.team)+' · 本轮抓分 +'+show.points+' 分',mid);
  }else{
- write('b','桌面 '+v.pending+' 分',mid);
- if(last){mid.className='trick d'+((s.seats.indexOf(last.by)-i+4)%4);const cards=write('div','',mid,'cards');last.ids.forEach(x=>card(x,cards));player(last.by,mid,'played').append(' 出牌')}else write('h3','自由出牌',mid);
+  const displayed=show?.play||s.last;
+  if(show&&displayed){
+   const bonus=show.type==='bonus',kind=displayed.kind;
+   const payout=bonus&&show.pointsOnly;
+   const title=payout?'喜钱 +'+show.points+' 分':playName(displayed)+(bonus?'　喜钱 +'+show.points+' 分':'');
+   const style=kind==='single'?' soft':kind==='pair'||kind==='triple'?' light':kind==='eight'||kind==='fourJokers'?' crown':bonus?' hot':'';
+   // Selecting a card or receiving a pass rebuilds the DOM. Resume the
+   // existing effect at its elapsed time instead of starting it again.
+   mid.style.setProperty('--elapsed',(show.started-performance.now())+'ms');
+   write('strong',title,mid,'banner'+(payout?' hot':style));
+   if(!payout&&style===' crown')mid.classList.add('flare');
+   if(!last&&bonus)write('div',show.who+' · '+team(show.team),mid);
+  }
+  if(last){mid.classList.add('trick','d'+((s.seats.indexOf(last.by)-i+4)%4));const cards=write('div','',mid,'cards');last.ids.forEach(x=>card(x,cards))}else if(!show)write('h3','自由出牌',mid);
  }
- seat(at(3),field);write('small',s.notice,app);
+ seat(at(3),field);
  if(s.stage==='result'){seat(i,app);return}
  if(paused||s.sync){write('h3','已暂停 · 等待 '+s.offline.join('、')+' 重连');return}
  const my=v.turn===name;const row=write('div','',app,'actions');
- player(name,row,last?.by===name?'played':'').append(' · '+team(i)+'　'+(my?'轮到你':v.turn+' 出牌'));
- if(v.hand.length===1||v.hand.length===2)write('span','⚠ 仅剩 '+v.hand.length+' 张',row,'alert'+(v.hand.length===1?' one':''));
+ player(name,row,last?.by===name?'played':'').append(' · '+team(i)+'　'+(my?'轮到你':''));
+ if(v.hand.length===1||v.hand.length===2)write('span',handCall(v.hand.length),row,'alert'+(v.hand.length===1?' one':''));
  if(my&&s.autoPass){
   btn('过牌',row,()=>send('pass'),'pass');
   write('strong','',row).id='passPrompt';updateClock();
@@ -210,7 +329,7 @@ function draw(){
   btn('确认过牌',row,()=>send('pass'),'caution');
   btn('继续选牌',row,()=>{confirmPass=false;draw()});
  }else{
-  btn('过牌',row,()=>{if(!pick.size)return send('pass');confirmPass=true;draw()},'pass',!my||!last);
+  btn('过牌',row,()=>{if(!pick.size)return send('pass');confirmPass=true;draw()},'pass',!my||!live);
   btn('清除',row,()=>{pick.clear();draw()},'',!pick.size);
   btn('提示',row,()=>{if(!s.hints.length)return error('没有可压的牌');pick=new Set(s.hints[hint++%s.hints.length]);draw()},'',!my);
   btn('出牌',row,()=>send('play',{ids:[...pick]}),'hot',!my||!pick.size);

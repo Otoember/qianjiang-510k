@@ -1,8 +1,14 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Keep the launcher name and package ID tied to the same flag as Dart.
+val memberOnly = providers.gradleProperty("dart-defines").orNull
+    ?.split(",")?.any { String(Base64.getDecoder().decode(it)) == "QJ_MEMBER=true" } == true
 
 android {
     namespace = "com.qianjiang.qianjiang_510k"
@@ -16,7 +22,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.qianjiang.qianjiang_510k"
+        applicationId = if (memberOnly) "com.qianjiang.qianjiang_510k.member" else "com.qianjiang.qianjiang_510k"
+        manifestPlaceholders["gameLabel"] = if (memberOnly) "潜江510K成员版" else "潜江510K"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

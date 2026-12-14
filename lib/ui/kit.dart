@@ -38,12 +38,19 @@ Widget label(
   bool bold = false,
   bool brush = false,
   double space = 0,
+  String? fontFamily,
 }) => FittedBox(
   fit: BoxFit.scaleDown,
   child: Text(
     s,
     maxLines: 1,
-    style: type(size, color: color, bold: bold, brush: brush, space: space),
+    style: type(
+      size,
+      color: color,
+      bold: bold,
+      brush: brush,
+      space: space,
+    ).copyWith(fontFamily: fontFamily),
   ),
 );
 
@@ -73,7 +80,9 @@ class Command extends StatelessWidget {
     this.height = 42,
     this.size = 16,
     this.brush = false,
+    this.fontFamily,
   });
+  final String? fontFamily;
   final String text;
   final VoidCallback? onTap;
   final IconData? icon;
@@ -154,7 +163,7 @@ class Command extends StatelessWidget {
                           bold: !brush,
                           brush: brush,
                           space: brush ? 2 : 0,
-                        ),
+                        ).copyWith(fontFamily: fontFamily),
                       ),
                     ],
                   ),
