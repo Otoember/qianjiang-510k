@@ -142,4 +142,89 @@ void main() {
     expect(s.rules.pairOrder, Rank.values.reversed.toList());
     s.dispose();
   });
+
+  testWidgets('开启同队余牌计分时，摊牌高亮分牌并显示加分，结算可往返查看余牌与明细战绩', (t) async {
+    final s = LocalSession(random: ArrangedRandom(['', 'xxXX55K', '', 'T']));
+    fill(s);
+    s.configure(RuleConfig(countLeftovers: true));
+    expect(s.ready, isEmpty);
+    for (final id in s.seats) {
+      s.switchTo(id!);
+      s.toggleReady();
+    }
+    expect(s.canStart, isTrue);
+    s.start();
+    void play() {
+      s.cover(false);
+      final v = s.view;
+      s.act(v.freeLead ? [v.ownHand.last.id] : null);
+    }
+
+    while (s.view.finishOrder.isEmpty ||
+        !s.view.freeLead ||
+        s.view.ownHand.length > 1) {
+      play();
+    }
+    await mount(t, s, const Size(568, 320));
+    play();
+    await t.pump();
+    await t.pump();
+
+    expect(s.view.leftovers, hasLength(2));
+    for (final entry in s.view.leftovers.entries) {
+      final pts = entry.value.fold<int>(0, (a, c) => a + c.points);
+      expect(
+        find.text(
+          '余牌 ${entry.value.length} 张 · ${pts > 0 ? '+$pts 分' : '0 分'}',
+        ),
+        findsWidgets,
+      );
+      final faces = t.widgetList<Face>(
+        find.descendant(
+          of: find.byKey(ValueKey('leftovers-${entry.key}')),
+          matching: find.byType(Face),
+        ),
+      );
+      for (final f in faces) {
+        expect(f.selected, f.card.points > 0);
+      }
+    }
+
+    for (var i = 0; i < 9 && find.text('查看结算').evaluate().isEmpty; i++) {
+      await t.pump(const Duration(seconds: 1));
+      await t.pump();
+    }
+    await press(t, '查看结算');
+    expect(find.byType(Settlement), findsOneWidget);
+    expect(find.text('余牌分'), findsNWidgets(2));
+    expect(find.text('查看余牌'), findsOneWidget);
+
+    // 结算页点击「查看余牌」返回牌桌摊牌且不会在 2.5 秒后自动跳回结算
+    await press(t, '查看余牌');
+    expect(find.byType(Settlement), findsNothing);
+    expect(find.byType(Face), findsWidgets);
+    await t.pump(const Duration(seconds: 4));
+    await t.pump();
+    expect(find.byType(Settlement), findsNothing);
+    await press(t, '查看结算');
+    expect(find.byType(Settlement), findsOneWidget);
+
+    await press(t, '积分明细');
+    expect(find.text('终局'), findsWidgets);
+    expect(find.text('余牌分'), findsWidgets);
+    await tap(t, find.byTooltip('关闭'));
+
+    await press(t, '回大厅');
+    await press(t, '战绩');
+    await press(t, '查看详情');
+    expect(find.text('余牌分'), findsOneWidget);
+    await press(t, '本局规则');
+    expect(find.textContaining('余牌计分，剩一人或两人'), findsOneWidget);
+    await tap(t, find.byTooltip('关闭').last);
+    await press(t, '得分明细');
+    expect(find.text('余牌分').first.hitTestable(), findsOneWidget);
+    expect(find.text('终局'), findsWidgets);
+    expect(find.text('余牌分'), findsWidgets);
+    s.dispose();
+  });
 }

@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:math';
+
+import 'audio/game_audio.dart';
 
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,11 +30,12 @@ Future<void> main() async {
     issuer: memberOnly ? null : await localIssuer(),
   );
   await session.load();
-  runApp(QianjiangApp(session));
+  runApp(QianjiangApp(session, audio: GameAudio(session)));
 }
 
 class QianjiangApp extends StatelessWidget {
-  const QianjiangApp(this.session, {super.key, this.font});
+  const QianjiangApp(this.session, {super.key, this.font, this.audio});
+  final GameAudio? audio;
   final LocalSession session;
   final String? font;
   @override
@@ -64,13 +68,14 @@ class QianjiangApp extends StatelessWidget {
         }
         return KeyEventResult.ignored;
       },
-      child: _Game(session),
+      child: _Game(session, audio),
     ),
   );
 }
 
 class _Game extends StatefulWidget {
-  const _Game(this.s);
+  const _Game(this.s, this.audio);
+  final GameAudio? audio;
   final LocalSession s;
   @override
   State<_Game> createState() => _GameState();
@@ -89,6 +94,7 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    unawaited(widget.audio?.start());
     WidgetsBinding.instance.addObserver(this);
     widget.s.addListener(_checkScreen);
     _checkScreen();
@@ -96,6 +102,7 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    unawaited(widget.audio?.dispose());
     WidgetsBinding.instance.removeObserver(this);
     widget.s.removeListener(_checkScreen);
     if (_keepingScreenOn) {
@@ -107,6 +114,7 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    widget.audio?.foreground(state == AppLifecycleState.resumed);
     if (state != AppLifecycleState.resumed) widget.s.cover();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.resumed) {
@@ -221,7 +229,13 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
                               horizontal: 14,
                               vertical: 4,
                             ),
-                            child: page,
+                            child: ExcludeFocus(
+                              excluding: s.paused,
+                              child: IgnorePointer(
+                                ignoring: s.paused,
+                                child: page,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -232,7 +246,8 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
                   },
                 ),
               ),
-              if (s.paused) NetworkPause(s),
+              if (s.paused)
+                if (s.waitingForNetwork) NetworkPause(s) else TablePause(s),
             ],
           ),
         ),

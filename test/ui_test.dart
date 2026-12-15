@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:qianjiang_510k/local/session.dart';
 import 'package:qianjiang_510k/main.dart';
+import 'package:qianjiang_510k/network/wire.dart';
 import 'package:qianjiang_510k/qianjiang_510k.dart';
 import 'package:qianjiang_510k/ui/cards.dart';
 import 'package:qianjiang_510k/ui/kit.dart';
@@ -126,6 +127,7 @@ void main() {
         'totals',
         'mode',
         'target',
+        'rules',
         'ended',
         'bots',
         'icons',
@@ -135,6 +137,7 @@ void main() {
     );
     expect(loaded.code, isNull);
     final record = loaded.records.single;
+    expect(record['rules'], Wire.config(s.rules));
     final credits = record['credits'] as List;
     expect(credits, isNotEmpty);
     for (final side in [0, 1]) {
@@ -348,6 +351,7 @@ void main() {
     await tap(t, find.text('乙队胜'));
     expect(find.text('旧版未记录分项得分'), findsOneWidget);
     expect(find.text('得分明细'), findsNothing);
+    expect(find.text('本局规则'), findsNothing);
     expect(find.text('未出完'), findsNWidgets(2));
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();

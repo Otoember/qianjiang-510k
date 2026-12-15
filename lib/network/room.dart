@@ -160,6 +160,8 @@ class LanRoom {
           'admin',
           'config',
           'start',
+          'pause',
+          'resume',
           'next',
           'finish',
           'remove',
@@ -254,13 +256,19 @@ class LanRoom {
         last = null;
         flash = false;
         notice = '${g.turn} 先出';
+      case 'pause':
+      case 'resume':
+        if (computers.levels.isEmpty ||
+            stage != 'table' ||
+            offline.isNotEmpty ||
+            _game!.phase != (op == 'pause' ? Phase.playing : Phase.paused)) {
+          throw const LanError('当前不能暂停或继续');
+        }
+        if (cmd['revision'] != revision) throw const LanError('牌桌已变化，请重试');
+        _game!.setPaused(player, op == 'pause');
       case 'play':
       case 'pass':
-        if (stage != 'table' ||
-            offline.isNotEmpty ||
-            _game!.phase != Phase.playing) {
-          throw const LanError('当前不能操作');
-        }
+        if (!playing) throw const LanError('当前不能操作');
         if (cmd['revision'] != revision) throw const LanError('牌桌已变化，请重新选择');
         _move(player, op == 'play' ? List<int>.from(cmd['ids']) : null);
       case 'next':
@@ -307,6 +315,9 @@ class LanRoom {
       if (b.bombBonus > a.bombBonus) {
         events.add('$label 喜钱 +${b.bombBonus - a.bombBonus}');
         flash = true;
+      }
+      if (b.leftoverScore > a.leftoverScore) {
+        events.add('$label 余牌 +${b.leftoverScore}');
       }
       if (b.capturedScore > a.capturedScore) {
         events.add('$label 抓分 +${b.capturedScore - a.capturedScore}');

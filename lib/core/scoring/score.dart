@@ -16,7 +16,7 @@ enum Outcome {
       : teamB;
 }
 
-enum ScoreSource { pending, capture, bomb, finish }
+enum ScoreSource { pending, capture, bomb, finish, leftover }
 
 final class ScoreEntry {
   ScoreEntry({
@@ -45,14 +45,17 @@ final class TeamScore {
     this.capturedScore = 0,
     this.bombBonus = 0,
     this.finishBonus = 0,
+    this.leftoverScore = 0,
   });
 
-  final int capturedScore, bombBonus, finishBonus;
-  int get totalScore => capturedScore + bombBonus + finishBonus;
+  final int capturedScore, bombBonus, finishBonus, leftoverScore;
+  int get totalScore => capturedScore + bombBonus + finishBonus + leftoverScore;
 
   TeamScore credit(ScoreSource source, int points) => TeamScore(
     capturedScore: capturedScore + (source == ScoreSource.capture ? points : 0),
     bombBonus: bombBonus + (source == ScoreSource.bomb ? points : 0),
+    leftoverScore:
+        leftoverScore + (source == ScoreSource.leftover ? points : 0),
     finishBonus: finishBonus + (source == ScoreSource.finish ? points : 0),
   );
 }
@@ -113,6 +116,12 @@ final class ScoreBook {
   void settle(ScoreContext winner) {
     if (_pending > 0) _add(winner, ScoreSource.capture, _pending);
     _pending = 0;
+  }
+
+  void creditLeftovers(ScoreContext holder, List<PlayingCard> cards) {
+    final points = cards.fold<int>(0, (sum, card) => sum + card.points);
+    // Keep unplayed card IDs out of the public score ledger.
+    if (points > 0) _add(holder, ScoreSource.leftover, points);
   }
 
   void finish(ScoreContext winner, int firstPlace, int secondPlace) {

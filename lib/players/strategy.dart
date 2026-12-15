@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../qianjiang_510k.dart';
+import '../next/omni_ai.dart' show HandPlan, RuleProfile, preserveSuitedOrder;
 import 'endgame.dart';
 import '../core/game_engine/deal.dart';
 
@@ -10,71 +11,6 @@ List<int> _counts(Iterable<PlayingCard> cards) {
     counts[c.rank.index]++;
   }
   return counts;
-}
-
-/// Estimate the fewest leads to shed a hand. Partition from the lowest rank:
-/// either dispose of that rank together or combine it with adjacent ranks.
-/// Suits affect trump strength, not whether a 510K can be played.
-class _Plan {
-  final _memo = <int, int>{};
-  static const _limit = 1600;
-  int turns(List<int> n) {
-    var key = 0, groups = 0, first = -1;
-    for (var i = 0; i < n.length; i++) {
-      key = key * 9 + n[i];
-      if (n[i] > 0) {
-        groups++;
-        if (first < 0) first = i;
-      }
-    }
-    if (groups <= 1) return groups;
-    final cached = _memo[key];
-    if (cached != null) return cached;
-    if (_memo.length >= _limit) return groups;
-    final count = n[first];
-    n[first] = 0;
-    var best = 1 + turns(n);
-    n[first] = count;
-    if (first == Rank.five.index &&
-        n[Rank.ten.index] > 0 &&
-        n[Rank.king.index] > 0) {
-      n[first]--;
-      n[Rank.ten.index]--;
-      n[Rank.king.index]--;
-      best = math.min(best, 1 + turns(n));
-      n[first]++;
-      n[Rank.ten.index]++;
-      n[Rank.king.index]++;
-    }
-    if (first == Rank.smallJoker.index && n.last == count) best = 1;
-    for (var size = 2; size <= 3 && size <= count; size++) {
-      var stop = first;
-      while (stop <= Rank.ace.index && stop < first + 3 && n[stop] >= size) {
-        n[stop++] -= size;
-        if (stop - first >= 2) best = math.min(best, 1 + turns(n));
-      }
-      for (var i = first; i < stop; i++) {
-        n[i] += size;
-      }
-    }
-    _memo[key] = best;
-    return best;
-  }
-}
-
-// Preserve suited 510Ks when the same rank can be taken from a spare suit.
-List<PlayingCard> _ordered(List<PlayingCard> hand) {
-  final sets = [
-    for (final suit in Suit.values)
-      hand
-              .where((c) => c.suit == suit && c.points > 0)
-              .map((c) => c.rank)
-              .toSet()
-              .length ==
-          3,
-  ];
-  bool reserved(PlayingCard c) => c.points > 0 && sets[c.suit!.index];
-  return [...hand.where((c) => !reserved(c)), ...hand.where(reserved)];
 }
 
 /// Publicly unaccounted cards form an upper bound, not an opponent's hand.
@@ -112,8 +48,13 @@ List<int>? advancedMove(
     throw StateError('Not the acting player');
   }
   final hand = v.ownHand, rules = v.rules;
+  final rp = RuleProfile(rules);
   final last = v.table.lastOrNull;
-  final options = legalShapes(_ordered(hand), rules, last?.play);
+  final options = legalShapes(
+    preserveSuitedOrder(hand, rules),
+    rules,
+    last?.play,
+  );
   if (options.isEmpty) return null;
   List<int> ids(List<PlayingCard> cards) => [for (final c in cards) c.id];
   final all = options.values.first;
@@ -141,11 +82,11 @@ List<int>? advancedMove(
           for (final cards in [nextOpp!, farOpp!])
             legalShapes(cards, rules).keys.toList(),
         ];
-  final firstOut = nextOpp == null ? null : Play.recognize(nextOpp);
-  final otherOut = farOpp == null ? null : Play.recognize(farOpp);
+  final firstOut = nextOpp == null ? null : Play.legal(nextOpp, rules);
+  final otherOut = farOpp == null ? null : Play.legal(farOpp, rules);
   bool beats(Play? reply, Play p) => reply != null && reply.beats(p, rules);
   bool canReply(int i, Play p) => rivals![i].any((x) => x.beats(p, rules));
-  final mateOut = mateCards.isEmpty ? null : Play.recognize(mateCards);
+  final mateOut = mateCards.isEmpty ? null : Play.legal(mateCards, rules);
   final canYield =
       mateOut != null &&
       last != null &&
@@ -156,8 +97,9 @@ List<int>? advancedMove(
     unknown[c.rank.index]--;
   }
   final counts = _counts(hand);
-  final plan = _Plan();
-  final leads = plan.turns(counts);
+  final sets = rp.countEnabled510kSets(hand, counts);
+  final plan = HandPlan(rules);
+  final leads = plan.turns(counts, sets);
   final closing = leads <= 3;
   final contested = pot >= 15 || danger <= 3;
   final threat =
@@ -182,25 +124,18 @@ List<int>? advancedMove(
       : legalShapes(mateCards, rules).keys;
   final cover = mateReplies.where((p) => p.bomb != null).toList();
   final mateFinish =
-      mateCards.isNotEmpty && plan.turns(_counts(mateCards)) <= 2;
+      mateCards.isNotEmpty &&
+      plan.turns(
+            _counts(mateCards),
+            rp.countEnabled510kSets(mateCards, _counts(mateCards)),
+          ) <=
+          2;
   // A rollout is only one possible continuation. Do not offer it a chance
   // to burn a reserve for an empty trick unless the lead matters now.
   final conserve = !tiny && !closing && danger > 4 && !threat && !mateFinish;
   final cheapTrick = conserve && pot < 10;
-  final bigJokers = Rank.bigJoker.index, smallJokers = Rank.smallJoker.index;
-  int sets510k(List<int> n) => math.min(
-    n[Rank.five.index],
-    math.min(n[Rank.ten.index], n[Rank.king.index]),
-  );
-  final sets = sets510k(counts);
-  final jokerBombs = math.min(counts[bigJokers], counts[smallJokers]);
-  // Don't count a 510K made from a four-of-a-kind twice, or a
-  // four-joker bomb as two independent reserves.
-  final hasSpare =
-      counts.where((n) => n >= 4).length +
-          (jokerBombs > 0 ? 1 : 0) +
-          (sets == 0 ? 0 : sets510k([for (final n in counts) n >= 4 ? 0 : n])) >
-      1;
+  final jokerBombs = rp.jokerSets(counts);
+  final hasSpare = rp.hasSpareBomb(hand, counts);
   final lowLead =
       cheapTrick &&
       v.freeLead &&
@@ -264,10 +199,13 @@ List<int>? advancedMove(
     for (final c in cards) {
       rest[c.rank.index]--;
     }
-    final turns = plan.turns(rest);
+    final remainingSets = cost == 0 || sets == 0
+        ? sets
+        : rp.countEnabled510kSets(hand, rest, cards);
+    final turns = plan.turns(rest, remainingSets);
     final top = _top(p, unknown, rules);
     final trump = bomb != null;
-    final strength = rules.bombOrder.indexOf(bomb ?? Bomb.four);
+    final strength = math.max(0, rp.activeStrength(bomb));
     final feed = mateOut != null && mateOut.beats(p, rules);
     final supported =
         feed ||
@@ -299,30 +237,31 @@ List<int>? advancedMove(
     var broken = false;
     for (var r = 0; r < rest.length; r++) {
       if (rest[r] == 0 || rest[r] == counts[r]) continue;
-      if (counts[r] >= 4) {
+      if (counts[r] >= 4 && rp.hasOrdinaryBombUpTo(counts[r])) {
         broken = true;
         score -= 65;
         if (counts[r] >= 6) {
-          score -= rules.bonus(
-            [Bomb.six, Bomb.seven, Bomb.eight][counts[r] - 6],
-          );
+          score -= rp.maxOrdinaryBonus(counts[r]);
         }
-      } else {
-        score -= counts[r] == 3 ? 12 : 7;
+      } else if (counts[r] >= 3 && rp.anyTripleCombo) {
+        score -= 12;
+      } else if (counts[r] >= 2 && rp.anyPairCombo) {
+        score -= 7;
       }
     }
-    if (counts[Rank.smallJoker.index] == 2 &&
+    if (rp.fourJokersAllowed &&
+        counts[Rank.smallJoker.index] == 2 &&
         counts[Rank.bigJoker.index] == 2 &&
         bomb != Bomb.fourJokers &&
         (rest[Rank.smallJoker.index] < 2 || rest[Rank.bigJoker.index] < 2)) {
-      score -= rules.fourJokersBonus + 75;
+      score -= rules.bonus(Bomb.fourJokers) + 75;
     }
     final spentJokers =
         bomb != Bomb.joker &&
         bomb != Bomb.fourJokers &&
-        math.min(rest[bigJokers], rest[smallJokers]) < jokerBombs;
+        rp.jokerSets(rest) < jokerBombs;
     final spentSet =
-        cost > 0 && sets510k(rest) < sets && !(trump && p.rank == null);
+        cost > 0 && remainingSets < sets && !(trump && p.rank == null);
     if (conserve && !trump && (spentJokers || spentSet)) {
       score -= spentJokers ? 48 : 23;
     }

@@ -11,6 +11,7 @@ import 'package:qianjiang_510k/network/wire.dart';
 import 'package:qianjiang_510k/qianjiang_510k.dart';
 import 'package:qianjiang_510k/players/computer.dart';
 import 'package:qianjiang_510k/players/turn_clock.dart';
+import 'package:qianjiang_510k/ui/kit.dart' show Command;
 
 import 'deal_fixture.dart';
 import 'ui_test.dart' show fill, mount;
@@ -48,6 +49,167 @@ class _TestPipe implements GamePipe {
 }
 
 void main() {
+  testWidgets('小屏练习暂停保留选牌、余时，切后台不自动继续', (t) async {
+    final s = LocalSession(random: ArrangedRandom(['3', '', '', '']));
+    s.create(practice: true);
+    s.toggleReady();
+    s.start();
+    await mount(t, s, const Size(568, 320));
+    await t.tap(find.text('提示'));
+    await t.pump(const Duration(seconds: 2));
+    final clear = find.widgetWithText(Command, '清除');
+    expect(t.widget<Command>(clear).onTap, isNotNull);
+    await t.tap(find.byTooltip('暂停游戏'));
+    await t.pump();
+    expect(find.text('对局已暂停'), findsOneWidget);
+    expect(find.text('出牌').hitTestable(), findsNothing);
+    final left = s.remainingMs;
+    expect(left, lessThan(30000));
+    s.act([s.view.ownHand.first.id]);
+    s.background(true);
+    s.background(false);
+    await t.pump(const Duration(minutes: 2));
+    expect(s.view.phase, Phase.paused);
+    expect(s.remainingMs, left);
+    expect(s.view.ownHand, hasLength(27));
+    expect(s.lastPlay, isNull);
+    await t.tap(find.text('继续游戏'));
+    await t.pump();
+    expect(s.view.phase, Phase.playing);
+    expect(t.widget<Command>(clear).onTap, isNotNull);
+    await t.pump(Duration(milliseconds: left - 1));
+    expect(s.lastPlay, isNull);
+    await t.pump(const Duration(milliseconds: 1));
+    expect(s.lastPlay!.player, s.host);
+    s.lobby(dissolve: true);
+    await t.pump();
+  });
+
+  testWidgets('AI 思考中反复暂停只用剩余等待，退出再开局清除暂停', (t) async {
+    final s = LocalSession(
+      random: ArrangedRandom(['', '3', '', ''], starter: 1),
+    );
+    s.create(practice: true);
+    s.toggleReady();
+    s.start();
+    final ai = s.turn;
+    expect(s.botTurn, isTrue);
+    for (var i = 0; i < 2; i++) {
+      await t.pump(const Duration(milliseconds: 400));
+      s.setPaused(true);
+      await t.pump(const Duration(minutes: 1));
+      expect(s.turn, ai);
+      expect(s.lastPlay, isNull);
+      s.setPaused(false);
+    }
+    await t.pump(s.computers.delay - const Duration(milliseconds: 801));
+    expect(s.lastPlay, isNull);
+    await t.pump(const Duration(milliseconds: 1));
+    expect(s.lastPlay!.player, ai);
+    s.setPaused(true);
+    s.lobby(dissolve: true);
+    s.create(practice: true);
+    expect(s.paused, isFalse);
+    expect(s.canPause, isFalse);
+    s.dispose();
+  });
+
+  testWidgets('人机混合房主暂停冻结自动过牌，重连后仍需房主继续', (t) async {
+    final room = LanRoom('A', random: ArrangedRandom(['xxXX', '', '', '']));
+    final hub = GameHub(room);
+    var a = _TestPipe(hub);
+    final b = _TestPipe(hub, guest: 'B');
+    var seq = 0;
+    void send(String op, [Json fields = const {}]) => a.send({
+      'op': op,
+      'seq': ++seq,
+      'epoch': room.epoch,
+      'revision': room.revision,
+      ...fields,
+    });
+    send('admin', {
+      'levels': [null, null, 'easy', 'easy'],
+      'allowJoin': true,
+      'fast': false,
+    });
+    for (final p in ['A', 'B']) {
+      room.command(p, {'op': 'ready', 'value': true, 'epoch': room.epoch});
+    }
+    send('start');
+    send('play', {
+      'ids': [52, 53, 106, 107],
+    });
+    await t.pump(const Duration(seconds: 2));
+    send('pause');
+    expect(b.state['view']['phase'], 'paused');
+    expect(b.state['turnMs'], 3000);
+    expect(a.state['turnMs'], 28000);
+    expect(a.state.containsKey('autoPass'), isFalse);
+    expect(room.actTimeout(room.turnNumber), isFalse);
+    for (final op in ['pass', 'resume']) {
+      expect(
+        () => room.command('B', {
+          'op': op,
+          'epoch': room.epoch,
+          'revision': room.revision,
+        }),
+        throwsA(isA<LanError>()),
+      );
+    }
+    unawaited(a.close());
+    await t.pump(const Duration(minutes: 1));
+    a = _TestPipe(hub);
+    seq = 0;
+    a.send({'op': 'sync', 'revision': room.revision});
+    await t.pump(const Duration(minutes: 1));
+    expect(room.offline, isEmpty);
+    expect(b.state['view']['phase'], 'paused');
+    expect(b.state['turnMs'], 3000);
+    send('resume');
+    await t.pump(const Duration(milliseconds: 2999));
+    expect(b.state['view']['passed'], isEmpty);
+    await t.pump(const Duration(milliseconds: 1));
+    expect(b.state['view']['passed'], ['B']);
+    expect(room.computerTurn, isTrue);
+    send('pause');
+    final n = room.turnNumber;
+    expect(room.actComputer(room.revision), isFalse);
+    await t.pump(const Duration(minutes: 1));
+    expect(room.turnNumber, n);
+    send('resume');
+    await t.pump(room.computerWaitTime);
+    expect(room.turnNumber, n + 1);
+    unawaited(hub.close());
+    await t.pump();
+  });
+
+  testWidgets('纯真人对局不允许手动暂停', (t) async {
+    final s = LocalSession();
+    fill(s);
+    s.start();
+    s.setPaused(true);
+    expect(s.paused, isFalse);
+    expect(s.canPause, isFalse);
+    s.dispose();
+    final r = LanRoom('A');
+    for (final p in players.skip(1)) {
+      r.join(p);
+    }
+    for (final p in players) {
+      r.command(p, {'op': 'ready', 'value': true, 'epoch': r.epoch});
+    }
+    r.command('A', {'op': 'start', 'epoch': r.epoch});
+    expect(
+      () => r.command('A', {
+        'op': 'pause',
+        'revision': r.revision,
+        'epoch': r.epoch,
+      }),
+      throwsA(isA<LanError>()),
+    );
+    expect(r.playing, isTrue);
+  });
+
   testWidgets('快速 AI 收分后完整展示得分，再按快速档领出', (t) async {
     final s = LocalSession(
       // Give the bot a single five. The old implicit fill could make a

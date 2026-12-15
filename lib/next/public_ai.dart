@@ -10,13 +10,16 @@ import 'omni_ai.dart'
     show
         BitMove,
         ExactEndgameSolver,
+        SearchBudgetExceeded,
         HandPlan,
+        RuleProfile,
         SimPos,
         equityFuture,
         isTopPublic,
         preserveSuitedOrder,
         quiesce,
-        rankCounts;
+        rankCounts,
+        terminalMarginIfFinishNow;
 
 const _inf = 100000000;
 
@@ -88,7 +91,7 @@ int _violationScore(
     final p = sig.against;
     final counts = rankCounts(cards);
     // If player could have finished in 1 move over enemy's play, they would NEVER pass!
-    final out = Play.recognize(cards);
+    final out = Play.legal(cards, rules);
     if (out != null && out.beats(p, rules)) {
       penalty += 50;
       continue;
@@ -130,15 +133,18 @@ int _violationScore(
           counts[Rank.ten.index] > 0 &&
           counts[Rank.king.index] > 0;
       if (hasFour &&
-          Play.recognize(
+          Play.legal(
                 [
                   for (final c in cards)
                     if (counts[c.rank.index] == 4) c,
                 ].take(4).toList(),
+                rules,
               )?.beats(p, rules) ==
               true) {
         penalty += 5;
-      } else if (has510k && p.bomb == null) {
+      } else if (has510k &&
+          p.bomb == null &&
+          !rules.disabledBombs.contains(Bomb.mixed510k)) {
         penalty += 4;
       }
     }
@@ -158,11 +164,12 @@ List<List<List<PlayingCard>>> _sampleDeterminizations(
   final c1 = v.remaining[v.seats[(me + 1) % 4]]!;
   final c2 = v.remaining[v.seats[(me + 2) % 4]]!;
   final c3 = v.remaining[v.seats[(me + 3) % 4]]!;
-  if (c1 + c2 + c3 != unseen.length) {
+  final needed = c1 + c2 + c3;
+  if (needed > unseen.length) {
     throw StateError('Public card count mismatch');
   }
   final activeOthers = (c1 > 0 ? 1 : 0) + (c2 > 0 ? 1 : 0) + (c3 > 0 ? 1 : 0);
-  if (activeOthers <= 1) {
+  if (activeOthers <= 1 && needed == unseen.length) {
     // 100% deterministic deduction! All unseen cards belong to the lone active seat!
     final exact = List.generate(4, (_) => <PlayingCard>[]);
     exact[me] = v.ownHand;
@@ -192,7 +199,7 @@ List<List<List<PlayingCard>>> _sampleDeterminizations(
       hands[me] = v.ownHand;
       hands[(me + 1) % 4] = pool.sublist(0, c1);
       hands[(me + 2) % 4] = pool.sublist(c1, c1 + c2);
-      hands[(me + 3) % 4] = pool.sublist(c1 + c2);
+      hands[(me + 3) % 4] = pool.sublist(c1 + c2, needed);
       final pen = _violationScore(hands, signals, v.rules);
       if (pen < bestPen) {
         bestPen = pen;
@@ -250,24 +257,27 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
     throw StateError('Not the acting player');
   }
   final hand = v.ownHand, rules = v.rules;
+  final rp = RuleProfile(rules);
   final last = v.table.lastOrNull;
-  final orderedHand = preserveSuitedOrder(hand);
+  final orderedHand = preserveSuitedOrder(hand, rules);
   final options = legalShapes(orderedHand, rules, last?.play);
   if (options.isEmpty) return null;
   List<int> ids(List<PlayingCard> cards) => [for (final c in cards) c.id];
 
-  final seen = {...hand, ...played};
+  final seen = {...hand, ...played, for (final tp in v.table) ...tp.cards};
   final unseen = Deck.cards.where((c) => !seen.contains(c)).toList();
-  final left = hand.length + unseen.length;
 
   final seat = v.seats.indexOf(v.player);
   final c1 = v.remaining[v.seats[(seat + 1) % 4]]!;
   final c2 = v.remaining[v.seats[(seat + 2) % 4]]!;
   final c3 = v.remaining[v.seats[(seat + 3) % 4]]!;
+  final otherCards = c1 + c2 + c3;
+  final completeHistory = otherCards == unseen.length;
+  final left = hand.length + otherCards;
   final activeOthers = (c1 > 0 ? 1 : 0) + (c2 > 0 ? 1 : 0) + (c3 > 0 ? 1 : 0);
 
   // If 1v1 exact deduction is available and <= 18 cards remain, solve EXACTLY!
-  if (activeOthers == 1 && left <= 18) {
+  if (completeHistory && activeOthers == 1 && left <= 18) {
     final exactHands = _sampleDeterminizations(
       v,
       unseen,
@@ -296,16 +306,32 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
         }
       }
       return exactChoice == null ? null : ids(exactChoice);
-    } catch (_) {
+    } on SearchBudgetExceeded {
       // Fall through cleanly if node cap exceeded.
     }
   }
 
   final all = options.values.first;
-  if (all.length == hand.length && left > 14) return ids(all);
-
   String at(int offset) => v.seats[(seat + rules.direction.step * offset) % 4];
   final mate = at(2);
+  final mateRem = v.remaining[mate]!;
+  final goingOut = all.length == hand.length;
+  // When partner is already out (mateRem == 0), ALL unseen cards belong 100%
+  // deterministically to the enemy team — pure public card-counting!
+  final knownEnemyPts = completeHistory && mateRem == 0
+      ? unseen.fold<int>(0, (a, c) => a + c.points)
+      : 0;
+  final finishLoses =
+      completeHistory &&
+      goingOut &&
+      mateRem == 0 &&
+      terminalMarginIfFinishNow(v, all, knownEnemyPts) < 0;
+  if (goingOut && left > 14) {
+    if (!finishLoses || (options.length <= 1 && v.freeLead)) {
+      return ids(all);
+    }
+  }
+
   final teammateLeads = last?.player == mate;
   final enemies = [
     for (final i in [1, 3])
@@ -313,54 +339,65 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
   ];
   final danger = enemies.reduce(math.min);
   final pot = v.pendingScore;
-  final mateRem = v.remaining[mate]!;
 
   final unknown = rankCounts(Deck.cards);
   for (final c in [...hand, ...played]) {
     unknown[c.rank.index]--;
   }
   final counts = rankCounts(hand);
-  final plan = HandPlan();
-  final leads = plan.turns(counts);
+  final sets = rp.countEnabled510kSets(hand, counts);
+  final plan = HandPlan(rules);
+  final leads = plan.turns(counts, sets);
   final closing = leads <= 3;
   final contested = pot >= 15 || danger <= 3;
-  final threat = last != null && enemies.contains(last.cards.length);
+  // A pass here cannot give the previous opponent another turn. Only
+  // count the next live rival when evaluating a partner's standing play.
+  final nextCount = v.remaining[at(1)]!;
+  final threat =
+      last != null &&
+      (teammateLeads
+          ? nextCount == last.cards.length
+          : enemies.contains(last.cards.length));
   final mateSafe =
       teammateLeads &&
       (last!.play.bomb != null || isTopPublic(last.play, unknown, rules));
 
-  if (left > 14 && teammateLeads && !threat && !closing) return null;
+  if (teammateLeads) {
+    if (goingOut && !finishLoses) return ids(all);
+    if (nextCount == 0 || (!threat && !closing)) return null;
+    // Even pooling every unseen card cannot produce a legal reply that
+    // fits the remaining opponent's hand. No hidden information is needed.
+    final possible = legalShapes(unseen, rules, last!.play);
+    if (!possible.values.any((reply) => reply.length <= nextCount)) {
+      return null;
+    }
+  }
 
   final earlyLowPot = played.length < 36 && pot < 10 && !threat;
   final mateLikelyFinish = mateRem > 0 && mateRem <= 2;
   final conserve =
       left > 14 && !closing && danger > 4 && !threat && !mateLikelyFinish;
   final cheapTrick = conserve && pot < 10;
-  final bigJokers = Rank.bigJoker.index, smallJokers = Rank.smallJoker.index;
-  int sets510k(List<int> n) => math.min(
-    n[Rank.five.index],
-    math.min(n[Rank.ten.index], n[Rank.king.index]),
-  );
-  final sets = sets510k(counts);
-  final jokerBombs = math.min(counts[bigJokers], counts[smallJokers]);
-  final hasSpare =
-      counts.where((n) => n >= 4).length +
-          (jokerBombs > 0 ? 1 : 0) +
-          (sets == 0 ? 0 : sets510k([for (final n in counts) n >= 4 ? 0 : n])) >
-      1;
+  final jokerBombs = rp.jokerSets(counts);
+  final hasSpare = rp.hasSpareBomb(hand, counts);
   final lowLead =
       cheapTrick &&
       v.freeLead &&
-      Rank.values
-          .take(Rank.king.index)
-          .any(
-            (r) =>
-                counts[r.index] > 0 &&
-                counts[r.index] < 4 &&
-                (sets == 0 || r != Rank.five && r != Rank.ten),
-          );
+      options.keys.any((q) {
+        if (q.bomb != null || q.rank == null) return false;
+        final qRank = q.pattern == Pattern.pair
+            ? rules.pairOrder.indexOf(q.rank!)
+            : q.rank!.index;
+        if (qRank >= 10) return false;
+        final c = counts[q.rank!.index];
+        if (c >= 4 && rp.hasOrdinaryBombUpTo(c)) return false;
+        if (sets > 0 && (q.rank == Rank.five || q.rank == Rank.ten)) {
+          return false;
+        }
+        return true;
+      });
 
-  final possibleBombs = unseen.length <= 24
+  final possibleBombs = completeHistory && unseen.length <= 24
       ? legalShapes(unseen, rules).entries
             .where(
               (e) =>
@@ -400,10 +437,14 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
     for (final c in cards) {
       rest[c.rank.index]--;
     }
-    final turns = plan.turns(rest);
+    final remainingSets = cost == 0 || sets == 0
+        ? sets
+        : rp.countEnabled510kSets(hand, rest, cards);
+    final turns = plan.turns(rest, remainingSets);
     final top = isTopPublic(p, unknown, rules);
     final trump = bomb != null;
-    final strength = rules.bombOrder.indexOf(bomb ?? Bomb.four);
+    final strength = math.max(0, rp.activeStrength(bomb));
+    final higherBombs = rp.higherEnabledBombs(bomb);
     final strong = top || trump || rank >= 11;
     final secure = safePublic(p);
     final cash = trump && cost >= 25;
@@ -423,36 +464,42 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
     var broken = false;
     for (var r = 0; r < rest.length; r++) {
       if (rest[r] == 0 || rest[r] == counts[r]) continue;
-      if (counts[r] >= 4) {
+      if (counts[r] >= 4 && rp.hasOrdinaryBombUpTo(counts[r])) {
         broken = true;
         score -= 66;
         if (counts[r] >= 6) {
-          score -= rules.bonus(
-            [Bomb.six, Bomb.seven, Bomb.eight][counts[r] - 6],
-          );
+          score -= rp.maxOrdinaryBonus(counts[r]);
         }
-      } else {
-        score -= counts[r] == 3 ? 12 : 7;
+      } else if (counts[r] >= 3 && rp.anyTripleCombo) {
+        score -= 12;
+      } else if (counts[r] >= 2 && rp.anyPairCombo) {
+        score -= 7;
       }
     }
-    if (counts[Rank.smallJoker.index] == 2 &&
+    if (rp.fourJokersAllowed &&
+        counts[Rank.smallJoker.index] == 2 &&
         counts[Rank.bigJoker.index] == 2 &&
         bomb != Bomb.fourJokers &&
         (rest[Rank.smallJoker.index] < 2 || rest[Rank.bigJoker.index] < 2)) {
-      score -= rules.fourJokersBonus + 75;
+      score -= rules.bonus(Bomb.fourJokers) + 75;
     }
     final spentJokers =
         bomb != Bomb.joker &&
         bomb != Bomb.fourJokers &&
-        math.min(rest[bigJokers], rest[smallJokers]) < jokerBombs;
+        rp.jokerSets(rest) < jokerBombs;
     final spentSet =
-        cost > 0 && sets510k(rest) < sets && !(trump && p.rank == null);
+        cost > 0 && remainingSets < sets && !(trump && p.rank == null);
     if (conserve && !trump && (spentJokers || spentSet)) {
       score -= spentJokers ? 48 : 24;
     }
     if (near) score += strong ? 56 : 18;
-    if (secure) score += cost * 2.1 + (near ? 85 : 14);
-    if (cash && !secure) score -= 28;
+    if (secure) {
+      score += cost * (rules.countLeftovers ? 1.25 : 2.1) + (near ? 85 : 14);
+    }
+    if (cash && !secure) score -= rules.countLeftovers ? 40 : 28;
+    if (rules.countLeftovers && cost > 0 && !trump && !secure) {
+      score -= cost * (strong ? 0.45 : 1.15);
+    }
 
     if (v.freeLead) {
       score -= rank * 1.55;
@@ -485,7 +532,7 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
       if (urgency) score += strong ? 56 : 17;
       if (trump) {
         score -= 62 + strength * 3;
-        score += pot * 2.25;
+        score += pot * (rules.countLeftovers ? 2.45 : 2.25);
         if (gain > 0 &&
             !closing &&
             danger > 6 &&
@@ -493,7 +540,7 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
             !mateLikelyFinish) {
           score -= gain * .95;
         }
-        if (cost > 0 && strength <= 1) score -= 10;
+        if (cost > 0 && !secure && higherBombs >= 6) score -= 10;
         if (closing) score += 22;
         if (mateLikelyFinish && pot >= 10) score += 12;
       } else {
@@ -516,7 +563,9 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
         score -= (rank - 10) * 9 + (top ? 9 : 0);
       }
     }
-    if (length == hand.length) score += 250;
+    if (length == hand.length) {
+      score += finishLoses ? -175 : 250;
+    }
     if (cheapTrick && (!v.freeLead || lowLead) && (broken || spentJokers)) {
       continue;
     }
@@ -552,7 +601,7 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
   }
 
   final signals = _extractTrickPasses(v);
-  final nSamples = activeOthers == 1
+  final nSamples = (completeHistory && activeOthers == 1)
       ? 1
       : left <= 20
       ? 8
@@ -581,7 +630,7 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
           totals[i] += d.clamp(-150, 150) + 24.0 * d.sign;
         }
         solvedThisSample = true;
-      } catch (_) {
+      } on SearchBudgetExceeded {
         solvedThisSample = false;
       }
     }
@@ -602,7 +651,11 @@ List<int>? publicMove(GameView v, {List<PlayingCard> played = const []}) {
       : 0.24;
   for (var i = 0; i < shortlist.length; i++) {
     final prior = (shortlist[i].value - ordered.first.value).clamp(-130, 0);
-    final val = totals[i] / samples.length + prior * priorScale;
+    // Avoid reopening partner's trick for a marginal sampled gain.
+    final yieldBonus = teammateLeads && !threat && shortlist[i].key == null
+        ? (mateLikelyFinish ? 14 : 7)
+        : 0;
+    final val = totals[i] / samples.length + prior * priorScale + yieldBonus;
     if (val > bestVal) {
       bestVal = val;
       finalChoice = shortlist[i].key;

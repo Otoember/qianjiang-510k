@@ -73,6 +73,7 @@ header>div{width:30%;font-size:13px}.field{flex:1;display:grid;grid-template-col
 .unplayed .card{width:clamp(17px,2.65vw,26px);height:38px;padding:2px 0;font-size:15px}
 .unplayed .joker{font-size:7px}
 .unplayed .chosen{transform:none;background:white}
+.unplayed .pt{background:linear-gradient(#ffec99,#ffbf4d);border-color:#ffa500}
 .summary{width:min(100%,750px)}
 .summary .side{border:1px solid #508d86;border-radius:14px;background:#ffffff08;padding:9px;overflow-wrap:anywhere;font-size:clamp(12px,2vw,16px)}
 .summary .side.win{border-color:#ffda91;background:#ffda9118}
@@ -130,6 +131,7 @@ function advance(){
  show=queue.shift();
  if(!show){clearShow();return}
  show.started=performance.now();
+ if(show.type==='reveal')oldScores=null;
  finishTimer=setTimeout(()=>{advance();if(!stop&&state&&ws?.readyState===1)draw()},show.ms);
 }
 const playNames={single:'单张',pair:'对子',triple:'坎',four:'四炸',five:'五炸',six:'六炸',seven:'七炸',eight:'八炸',joker:'王炸',fourJokers:'双王炸',mixed510k:'杂色510K',clubs510k:'梅花510K',spades510k:'黑桃510K',diamonds510k:'方块510K',hearts510k:'红心510K'};
@@ -173,7 +175,7 @@ function effects(prev,m){
 function updateClock(){
  const el=document.getElementById('turnClock');
  if(!el||!state)return;
- const paused=state.sync||state.offline.length>0;
+ const paused=state.sync||state.offline.length>0||state.view?.phase==='paused';
  const seconds=Math.max(0,Math.ceil((paused?state.turnMs:turnEnd-performance.now())/1000));
  el.textContent=(paused?'暂停 ':'剩余 ')+seconds+' 秒';
  const prompt=document.getElementById('passPrompt');
@@ -205,9 +207,15 @@ function connect(){
 setInterval(()=>{if(stop||!ws)return;if(Date.now()-lastSeen>12000){ws.close();connect()}else if(ws.readyState===1)ws.send(JSON.stringify({op:'snapshot'}))},5000);
 const team=i=>i%2?'乙队':'甲队';
 const rank=id=>(id%54>=52?id%54-39:Math.floor(id%54/4));
-function card(id,box,active=false){
+const cardPts=id=>{const r=rank(id);return r===2?5:r===7||r===10?10:0};
+const handPts=ids=>(ids||[]).reduce((a,id)=>a+cardPts(id),0);
+function pointBrief(ids){
+ const counts=[2,7,10].map(r=>(ids||[]).filter(id=>rank(id)===r).length);
+ return counts.map((n,i)=>n?['5','10','K'][i]+'×'+n:'').filter(Boolean).join(' · ');
+}
+function card(id,box,active=false,hi=false){
  const r=rank(id),s=(id%54)%4,red=r===14||(r<13&&(s===0||s===2));
- const c=write(active?'button':'div','',box,'card'+(red?' warm':'')+(pick.has(id)?' chosen':''));
+ const c=write(active?'button':'div','',box,'card'+(red?' warm':'')+(pick.has(id)?' chosen':'')+(hi?' pt':''));
  if(r>=13){
   c.setAttribute('aria-label',red?'红 Joker':'黑 Joker');
   write('span','Joker',c,'joker');
@@ -226,7 +234,17 @@ function draw(){
  const p=write('div','',app,'panel');write('h2','房间 '+code,p);
  const cfg=s.config;
  write('small',(cfg.direction==='clockwise'?'顺时针':'逆时针')+' · '+(cfg.mode==='random'&&!v?'开局随机':'对面是队友')+' · '+(cfg.games?cfg.games+' 局':'手动结束')+' · 每人 '+cfg.turnSeconds+' 秒',p);
- write('p','喜钱　六炸 '+cfg.six+'　七炸 '+cfg.seven+'　八炸 '+cfg.eight+'　双王炸 '+cfg.royal,p);
+ const disabled=new Set(cfg.disabledBombs||[]);
+ const extras={twoPairs:'两组连对',threePairs:'三组连对',twoTriples:'两组连坎',threeTriples:'三组连坎'};
+ const bans=[...disabled,...(cfg.disabledPlays||[])].map(k=>extras[k]||playNames[k]);
+ const rankNames=['3','4','5','6','7','8','9','10','J','Q','K','A','2','小王','大王'];
+ const rankKeys='three four five six seven eight nine ten jack queen king ace two smallJoker bigJoker'.split(' ');
+ const summary=document.createElement('details');p.append(summary);
+ write('summary','本场玩法 · 喜钱'+(cfg.bonusEnabled?'开启':'关闭')+' · 同队余牌'+(cfg.countLeftovers?'计分':'不计分'),summary);
+ if(cfg.bonusEnabled)write('p','喜钱　六炸 '+cfg.six+'　七炸 '+cfg.seven+'　八炸 '+cfg.eight+'　双王炸 '+cfg.royal,summary);
+ write('p','炸弹从小到大　'+(cfg.bombOrder.filter(k=>!disabled.has(k)).map(k=>playNames[k]).join(' ＜ ')||'全部禁用'),summary);
+ if(!(cfg.disabledPlays||[]).includes('pair'))write('p','对子从小到大　'+cfg.pairOrder.map(k=>rankNames[rankKeys.indexOf(k)]).join(' ＜ '),summary);
+ if(bans.length)write('p','禁用　'+bans.join('、'),summary);
  const request=s.swap,canSwap=!v&&cfg.mode!=='random'&&!request;
  const grid=write('div','',p,'grid');
  s.seats.forEach((n,j)=>{if(!n){btn('空位 · 入座',grid,()=>send('seat',{seat:j}),'',!canSwap);return}
@@ -253,27 +271,35 @@ function draw(){
  const ready=s.ready.includes(name);btn(ready?'取消准备':'准备',p,()=>send('ready',{value:!ready}),'hot');
  if(!v)btn('离座',p,()=>send('leave'));write('small',' 等待房主开局',p);return}
  if(s.stage==='result'&&!show){
- const p=write('div','',app,'panel summary'),out={teamA:'甲队胜',teamB:'乙队胜',draw:'平局'};
+ const p=write('div','',app,'panel summary'),out={teamA:'甲队胜',teamB:'乙队胜',draw:'平局'},cfg=s.config;
  write('h2','第 '+v.game+' 局 · '+out[v.result],p);
  const tally=write('div','',p,'grid');
  v.scores.forEach((x,j)=>{
   const side=write('div','',tally,'side'+(v.result===['teamA','teamB'][j]?' win':''));
   const headline=write('h3',team(j),side);write('b',x.total,headline);headline.append('累计 '+x.sum);
-  write('div',s.seats[j]+' · '+s.seats[j+2],side);
-  write('p','抓牌分 '+x.grab+'　喜钱 '+x.bomb+'　走牌奖励 '+x.finish,side);
+  const members=[s.seats[j],s.seats[j+2]].map(m=>{
+   if(!cfg.countLeftovers)return m;
+   const rk=v.order.indexOf(m);
+   if(rk>=0)return m+'(第'+(rk+1)+'名)';
+   const pts=handPts(v.leftovers?.[m]);
+   return m+'（'+(pts?'+'+pts+' 分，'+pointBrief(v.leftovers[m]):'0 分')+'）';
+  }).join(' · ');
+  write('div',members,side);
+  write('p','抓牌分 '+x.grab+(cfg.countLeftovers?'　余牌分 '+x.leftover:'')+(cfg.bonusEnabled?'　喜钱 '+x.bomb:'')+'　走牌奖励 '+x.finish,side);
  });
  write('p','走牌顺序　'+v.order.join(' → '),p);
+ if(Object.keys(v.leftovers||{}).length)btn('查看余牌',p,()=>{clearShow();show={type:'reveal',started:performance.now()};draw()});
  write('strong',v.matchResult?'比赛结束 · '+out[v.matchResult]:'等待房主安排下一局',p);return}
  app.className='table';
  function seat(j,parent){
  const n=s.seats[j],count=v.remaining[n],a=player(n,parent,'seat'+(n===v.turn?' on':'')+((last?.by||finisher)===n?' owner':''));
  a.append(' · '+team(j));
  if(s.stage==='result'){
-  const hand=v.leftovers?.[n];
-  write('div',v.order.includes(n)?'第 '+(v.order.indexOf(n)+1)+' 名':hand?.length?'余牌 '+hand.length+' 张':'未走完',a);
+  const hand=v.leftovers?.[n],pts=handPts(hand),countOn=s.config?.countLeftovers;
+  write('div',v.order.includes(n)?'第 '+(v.order.indexOf(n)+1)+' 名':hand?.length?'余牌 '+hand.length+' 张'+(countOn?' · '+(pts?'+'+pts:'0')+' 分':''):'未走完',a);
   if(hand?.length){
    const box=write('div','',a,'unplayed');
-   [...hand].sort((x,y)=>rank(y)-rank(x)||y%4-x%4).forEach(id=>card(id,box));
+   [...hand].sort((x,y)=>rank(y)-rank(x)||y%4-x%4).forEach(id=>card(id,box,false,countOn&&cardPts(id)>0));
   }
   return
  }
@@ -318,6 +344,7 @@ function draw(){
  seat(at(3),field);
  if(s.stage==='result'){seat(i,app);return}
  if(paused||s.sync){write('h3','已暂停 · 等待 '+s.offline.join('、')+' 重连');return}
+ if(v.phase==='paused'){write('h3','房主已暂停对局 · 等待房主继续');return}
  const my=v.turn===name;const row=write('div','',app,'actions');
  player(name,row,last?.by===name?'played':'').append(' · '+team(i)+'　'+(my?'轮到你':''));
  if(v.hand.length===1||v.hand.length===2)write('span',handCall(v.hand.length),row,'alert'+(v.hand.length===1?' one':''));

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../audio/game_audio.dart';
+
 import '../local/session.dart';
 import '../players/turn_clock.dart';
 import '../qianjiang_510k.dart';
@@ -16,6 +18,82 @@ import 'table_score.dart';
 Future<void> quitTable(BuildContext c, LocalSession s) =>
     s.online ? leaveNetwork(c, s) : leaveLocal(c, s);
 
+class TablePause extends StatelessWidget {
+  const TablePause(this.s, {super.key});
+  final LocalSession s;
+
+  @override
+  Widget build(BuildContext c) {
+    final v = s.view;
+    final seconds = (s.remainingMs + 999) ~/ 1000;
+    return BlockSemantics(
+      child: ColoredBox(
+        color: const Color(0xb403191c),
+        child: SafeArea(
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 26,
+                  vertical: 22,
+                ),
+                decoration: panel(radius: 20, border: gold, color: deep),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.pause_circle_outline,
+                      color: gold,
+                      size: 42,
+                    ),
+                    const SizedBox(height: 6),
+                    label(
+                      s.canPause ? '对局已暂停' : '房主已暂停对局',
+                      size: 27,
+                      brush: true,
+                      color: gold,
+                    ),
+                    const SizedBox(height: 8),
+                    label(
+                      '第 ${v.game} 局 · 第 ${v.trick} 轮 · 剩余 $seconds 秒',
+                      size: 15,
+                      color: muted,
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Command(
+                          s.online ? (s.isHost ? '解散房间' : '退出房间') : '退出牌局',
+                          () => quitTable(c, s),
+                          width: 105,
+                          tone: Tone.glass,
+                        ),
+                        const SizedBox(width: 12),
+                        if (s.canPause)
+                          Command(
+                            '继续游戏',
+                            () => s.setPaused(false),
+                            icon: Icons.play_arrow_rounded,
+                            width: 142,
+                            tone: Tone.amber,
+                          )
+                        else
+                          label('等待房主继续', size: 16, color: gold),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class GameTable extends StatefulWidget {
   const GameTable(this.s, {super.key});
   final LocalSession s;
@@ -28,6 +106,7 @@ class _GameTableState extends State<GameTable> {
   late GameView previousView;
   String? finisher;
   bool showTotals = false;
+  bool manualReveal = false;
   RoundScore? recent;
   ScoreEntry? bonus;
   TablePlay? announced;
@@ -84,6 +163,7 @@ class _GameTableState extends State<GameTable> {
         s.addListener(_captureFinish);
       }
       showTotals = false;
+      manualReveal = false;
       _finishes.clear();
       _seenFinishers = v.finishOrder.length;
       clearEffects();
@@ -173,7 +253,17 @@ class _GameTableState extends State<GameTable> {
         !holding &&
         money == null &&
         award == null;
-    if (reveal && (v.leftovers.isEmpty || showTotals)) return Settlement(s);
+    if (reveal && (v.leftovers.isEmpty || showTotals)) {
+      return Settlement(
+        s,
+        onViewLeftovers: v.leftovers.isEmpty
+            ? null
+            : () => setState(() {
+                showTotals = false;
+                manualReveal = true;
+              }),
+      );
+    }
     void settle() => setState(() => showTotals = true);
     final index = v.seats.indexOf(v.player);
     String id(int offset) => v.seats[(index + offset) % 4];
@@ -200,7 +290,12 @@ class _GameTableState extends State<GameTable> {
           children: [
             seat,
             const SizedBox(height: 5),
-            _RevealedCards(player, hand, side: true),
+            _RevealedCards(
+              player,
+              hand,
+              side: true,
+              highlightPoints: v.rules.countLeftovers,
+            ),
           ],
         ),
       );
@@ -254,8 +349,8 @@ class _GameTableState extends State<GameTable> {
                   children: [
                     Flexible(
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: s.canPause ? 5 : 12,
                           vertical: 6,
                         ),
                         decoration: panel(radius: 12, color: deep),
@@ -288,7 +383,15 @@ class _GameTableState extends State<GameTable> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 9),
+                    if (s.canPause) ...[
+                      const SizedBox(width: 6),
+                      RoundKey(
+                        Icons.pause_rounded,
+                        '暂停游戏',
+                        () => s.setPaused(true),
+                      ),
+                    ],
+                    const SizedBox(width: 7),
                     RoundKey(
                       Icons.tune,
                       '查看规则',
@@ -311,7 +414,11 @@ class _GameTableState extends State<GameTable> {
           ),
         ),
         if (result && v.leftovers.containsKey(id(2)))
-          _RevealedCards(id(2), v.leftovers[id(2)]!),
+          _RevealedCards(
+            id(2),
+            v.leftovers[id(2)]!,
+            highlightPoints: v.rules.countLeftovers,
+          ),
         Expanded(
           child: Row(
             children: [
@@ -333,34 +440,42 @@ class _GameTableState extends State<GameTable> {
                     // Keep the card entrance mounted when siblings (burst,
                     // reward, banner) appear or expire on either side.
                     if (reveal)
-                      TweenAnimationBuilder<double>(
-                        duration: const Duration(milliseconds: 2500),
-                        tween: Tween(begin: 1, end: 0),
-                        onEnd: settle,
-                        builder: (_, value, child) => SizedBox(
-                          width: 144,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              child!,
-                              const SizedBox(height: 9),
-                              LinearProgressIndicator(
-                                value: value,
-                                minHeight: 3,
-                                color: gold,
-                                backgroundColor: deep,
+                      manualReveal
+                          ? Command(
+                              '查看结算',
+                              settle,
+                              tone: Tone.amber,
+                              width: 144,
+                              height: 43,
+                            )
+                          : TweenAnimationBuilder<double>(
+                              duration: const Duration(milliseconds: 2500),
+                              tween: Tween(begin: 1, end: 0),
+                              onEnd: settle,
+                              builder: (_, value, child) => SizedBox(
+                                width: 144,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    child!,
+                                    const SizedBox(height: 9),
+                                    LinearProgressIndicator(
+                                      value: value,
+                                      minHeight: 3,
+                                      color: gold,
+                                      backgroundColor: deep,
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ],
-                          ),
-                        ),
-                        child: Command(
-                          '查看结算',
-                          settle,
-                          tone: Tone.amber,
-                          width: 144,
-                          height: 43,
-                        ),
-                      ),
+                              child: Command(
+                                '查看结算',
+                                settle,
+                                tone: Tone.amber,
+                                width: 144,
+                                height: 43,
+                              ),
+                            ),
                     if (!reveal &&
                         !holding &&
                         !showAward &&
@@ -454,7 +569,11 @@ class _GameTableState extends State<GameTable> {
           ),
         ),
         if (result && v.leftovers.containsKey(v.player))
-          _RevealedCards(v.player, v.leftovers[v.player]!),
+          _RevealedCards(
+            v.player,
+            v.leftovers[v.player]!,
+            highlightPoints: v.rules.countLeftovers,
+          ),
         SizedBox(
           height: result ? 62 : 172,
           child: result
@@ -492,10 +611,15 @@ class _GameTableState extends State<GameTable> {
 
 /// A seat keeps its own cards throughout the last play and settlement.
 class _RevealedCards extends StatelessWidget {
-  const _RevealedCards(this.player, this.hand, {this.side = false});
+  const _RevealedCards(
+    this.player,
+    this.hand, {
+    this.side = false,
+    this.highlightPoints = false,
+  });
   final String player;
   final List<PlayingCard> hand;
-  final bool side;
+  final bool side, highlightPoints;
 
   @override
   Widget build(BuildContext context) {
@@ -524,7 +648,12 @@ class _RevealedCards extends StatelessWidget {
             child: SizedBox(
               width: width,
               height: dense ? 36 : 46,
-              child: Face(card, full: false, corner: width - 2),
+              child: Face(
+                card,
+                selected: highlightPoints && card.points > 0,
+                full: false,
+                corner: width - 2,
+              ),
             ),
           ),
       ],
@@ -618,6 +747,13 @@ class _TurnTimeState extends State<_TurnTime> {
     final ms = s.remainingMs;
     if (s.paused || s.awaitingReveal || ms == 0) return;
     _tick = Timer(Duration(milliseconds: (ms - 1) % 1000 + 1), () {
+      if (s.myMove &&
+          !s.covered &&
+          !s.autoPassing &&
+          s.remainingMs > 0 &&
+          s.remainingMs <= 3000) {
+        GameAudio.current?.effect(Cue.tick);
+      }
       setState(_scheduleTick);
     });
   }
@@ -897,17 +1033,29 @@ class _Seat extends StatelessWidget {
       color: tint,
       bold: true,
     );
+    final leftoverPts = discarded && v.rules.countLeftovers && left != null
+        ? v.leftovers[id]!.fold<int>(0, (a, c) => a + c.points)
+        : null;
     final count = n == 1 || n == 2
         ? _Warning(n)
-        : label(
-            discarded
-                ? (left == null ? '未走完' : '余牌 $left 张')
-                : n == 0
-                ? '第 ${v.finishOrder.indexOf(id) + 1} 名'
-                : '$n 张',
-            size: 18,
-            color: n == 0 ? gold : paper,
-            bold: true,
+        : FittedBox(
+            fit: BoxFit.scaleDown,
+            child: label(
+              discarded
+                  ? (left == null
+                        ? '未走完'
+                        : leftoverPts == null
+                        ? '余牌 $left 张'
+                        : '余牌 $left 张 · ${leftoverPts > 0 ? '+$leftoverPts' : '0'} 分')
+                  : n == 0
+                  ? '第 ${v.finishOrder.indexOf(id) + 1} 名'
+                  : '$n 张',
+              size: leftoverPts == null ? 18 : 15,
+              color: (!discarded && n == 0) || (leftoverPts ?? 0) > 0
+                  ? gold
+                  : paper,
+              bold: true,
+            ),
           );
     return Semantics(
       label: active ? '轮到 $id 出牌' : null,
@@ -1037,7 +1185,9 @@ class _HandState extends State<_Hand> {
 
   void toggle(int id) => setState(() {
     confirmingPass = false;
-    if (!pick.remove(id)) pick.add(id);
+    final removed = pick.remove(id);
+    if (!removed) pick.add(id);
+    GameAudio.current?.effect(removed ? Cue.drop : Cue.pick);
   });
 
   void pass() {
@@ -1049,6 +1199,7 @@ class _HandState extends State<_Hand> {
   }
 
   void hint() {
+    GameAudio.current?.effect(Cue.hint);
     final hints = suggestions(widget.v);
     if (hints.isEmpty) {
       toast(context, '没有可压的牌，可以过牌');
@@ -1077,11 +1228,14 @@ class _HandState extends State<_Hand> {
     final valid =
         s.myMove &&
         play != null &&
+        play.allowed(v.rules) &&
         (v.freeLead || play.beats(v.table.last.play, v.rules));
     final description = !s.myMove || s.autoPassing || pick.isEmpty
         ? null
         : play == null
         ? '牌型无效'
+        : !play.allowed(v.rules)
+        ? '本场已禁用${playName(play)}'
         : valid
         ? playName(play)
         : '这手牌不够大';

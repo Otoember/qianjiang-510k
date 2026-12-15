@@ -1,6 +1,8 @@
 import '../local/session.dart';
 import '../qianjiang_510k.dart';
 import 'kit.dart';
+import '../network/wire.dart';
+import 'rule_summary.dart';
 
 const _blue = Color(0xffa6d4ff);
 const _teams = ['甲队', '乙队'];
@@ -11,6 +13,21 @@ const _tints = [mint, _blue];
 class _Round {
   _Round(this.data);
   final Map<String, dynamic> data;
+  late final RuleConfig? rules = _readRules();
+  RuleConfig? _readRules() {
+    final saved = data['rules'];
+    if (saved is! Json) return null;
+    try {
+      return Wire.rules(saved);
+    } on ArgumentError {
+      return null;
+    } on TypeError {
+      return null;
+    } on StateError {
+      return null;
+    }
+  }
+
   late final seats = List<String>.from(data['seats']);
   late final order = List<String>.from(data['order']);
   late final scores = List<int>.from(data['scores']);
@@ -95,7 +112,7 @@ class _HistoryState extends State<_History> {
         backgroundColor: Colors.transparent,
         child: Container(
           width: 850,
-          height: 550,
+          height: r != null && !showCredits ? 370 : 550,
           decoration: panel(
             radius: 20,
             color: const Color(0xff082a2e),
@@ -142,6 +159,21 @@ class _HistoryState extends State<_History> {
                         ),
                       ),
                     ),
+                    if (r?.rules != null) ...[
+                      Command(
+                        '本局规则',
+                        () => rulesDialog(
+                          context,
+                          r!.rules!,
+                          title: '本局规则 · 第 ${r.data['game']} 局',
+                        ),
+                        height: 32,
+                        width: 90,
+                        size: 13,
+                        tone: Tone.glass,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     if (r != null && r.credits.isNotEmpty)
                       Command(
                         showCredits ? '返回概览' : '得分明细',
@@ -421,7 +453,7 @@ class _Detail extends StatelessWidget {
         padding: const EdgeInsets.all(5),
         separatorBuilder: (_, _) => const Divider(height: 1, color: line),
         itemBuilder: (_, i) {
-          final e = r.credits[i];
+          final e = r.credits[r.credits.length - 1 - i];
           final seat = e['seat'] as int;
           final reason = switch (e['kind']) {
             'bomb' => switch (e['bomb']) {
@@ -431,6 +463,7 @@ class _Detail extends StatelessWidget {
               'fourJokers' => '双王炸喜钱',
               _ => '喜钱',
             },
+            'leftover' => '余牌分',
             'finish' => '走牌奖励',
             _ => '抓分',
           };
@@ -440,7 +473,15 @@ class _Detail extends StatelessWidget {
               children: [
                 SizedBox(
                   width: 81,
-                  child: label("第 ${e['round']} 轮", size: 13, color: muted),
+                  child: label(
+                    e['kind'] == 'leftover' || e['kind'] == 'finish'
+                        ? '终局'
+                        : "第 ${e['round']} 轮",
+                    size: 13,
+                    color: e['kind'] == 'leftover' || e['kind'] == 'finish'
+                        ? gold
+                        : muted,
+                  ),
                 ),
                 SizedBox(
                   width: 56,
@@ -513,9 +554,14 @@ class _Detail extends StatelessWidget {
 class _Scores extends StatelessWidget {
   const _Scores(this.r);
   final _Round r;
-  Widget _line(String title, List<int>? values, {bool emphasis = false}) {
+  Widget _line(
+    String title,
+    List<int>? values, {
+    bool emphasis = false,
+    double height = 26,
+  }) {
     return SizedBox(
-      height: 26,
+      height: height,
       child: Row(
         children: [
           for (final i in [0, 1]) ...[
@@ -546,6 +592,13 @@ class _Scores extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final parts = r.parts;
+    final hasLeftover = parts != null && parts.every((p) => p.length >= 4);
+    final rows = [
+      ('抓分', 0),
+      if (hasLeftover) ('余牌分', 3),
+      if (r.rules?.bonusEnabled != false) ('喜钱', 1),
+      ('走牌奖励', 2),
+    ];
     return Container(
       decoration: panel(color: deep),
       padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 5),
@@ -554,8 +607,11 @@ class _Scores extends StatelessWidget {
           _line('得分对比', null, emphasis: true),
           const Divider(height: 6, color: line),
           if (parts != null)
-            for (final (i, title) in ['抓分', '喜钱', '走牌奖励'].indexed)
-              _line(title, [parts[0][i], parts[1][i]])
+            for (final (title, idx) in rows)
+              _line(title, [
+                parts[0][idx],
+                parts[1][idx],
+              ], height: hasLeftover ? 23.5 : 26)
           else
             const SizedBox(
               height: 78,
@@ -599,6 +655,15 @@ class _Order extends StatelessWidget {
             builder: (_) {
               final seat = r.seats.indexOf(id);
               final finished = i < r.order.length;
+              final hasLeftover =
+                  r.parts != null && r.parts!.every((p) => p.length >= 4);
+              final leftPts = !finished && hasLeftover
+                  ? r.credits
+                        .where(
+                          (e) => e['kind'] == 'leftover' && e['seat'] == seat,
+                        )
+                        .fold<int>(0, (a, e) => a + (e['points'] as int))
+                  : null;
               return SizedBox(
                 height: 27.5,
                 child: Row(
@@ -621,9 +686,16 @@ class _Order extends StatelessWidget {
                     ),
                     const SizedBox(width: 5),
                     label(
-                      finished ? (i == 0 ? '最先出完' : '已出完') : '未出完',
-                      color: i == 0 ? gold : muted,
+                      finished
+                          ? (i == 0 ? '最先出完' : '已出完')
+                          : leftPts == null
+                          ? '未出完'
+                          : leftPts > 0
+                          ? '余牌 +$leftPts'
+                          : '余牌 0',
+                      color: i == 0 || (leftPts ?? 0) > 0 ? gold : muted,
                       size: 12,
+                      bold: (leftPts ?? 0) > 0,
                     ),
                   ],
                 ),

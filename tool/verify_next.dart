@@ -6,16 +6,41 @@ import 'package:qianjiang_510k/next/public_ai.dart';
 import 'package:qianjiang_510k/qianjiang_510k.dart';
 
 void main() {
+  RuleConfig rulesFor(int seed) {
+    final dir = Direction.values[seed % 2];
+    final teamMode = seed % 3 == 0 ? TeamMode.random : TeamMode.selectedSeats;
+    return switch (seed % 5) {
+      0 => RuleConfig(direction: dir, teamMode: teamMode),
+      1 => RuleConfig(direction: dir, teamMode: teamMode, countLeftovers: true),
+      2 => RuleConfig(
+        direction: dir,
+        teamMode: teamMode,
+        countLeftovers: true,
+        bonusEnabled: false,
+        disabledPlays: {OptionalPlay.pair, OptionalPlay.twoPairs},
+      ),
+      3 => RuleConfig(
+        direction: dir,
+        teamMode: teamMode,
+        disabledBombs: {Bomb.four, Bomb.joker, Bomb.mixed510k},
+      ),
+      _ => RuleConfig(
+        direction: dir,
+        teamMode: teamMode,
+        countLeftovers: true,
+        pairOrder: Rank.values.reversed.toList(),
+        bombOrder: Bomb.values.reversed.toList(),
+      ),
+    };
+  }
+
   // 1) Bit-exact equivalence between SimPos and authoritative GameEngine
   var totalSteps = 0;
   for (var seed = 610000; seed < 610080; seed++) {
     final g = GameEngine(
       host: 'A',
       players: const ['A', 'B', 'C', 'D'],
-      rules: RuleConfig(
-        direction: Direction.values[seed % 2],
-        teamMode: seed % 3 == 0 ? TeamMode.random : TeamMode.selectedSeats,
-      ),
+      rules: rulesFor(seed),
       random: Random(seed),
     );
     for (final p in g.seats) {
@@ -75,7 +100,7 @@ void main() {
     final g = GameEngine(
       host: 'A',
       players: const ['A', 'B', 'C', 'D'],
-      rules: RuleConfig(direction: Direction.values[seed % 2]),
+      rules: rulesFor(seed),
       random: Random(seed),
     );
     for (final p in g.seats) {

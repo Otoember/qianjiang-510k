@@ -20,6 +20,20 @@ const ranks = [
 ];
 const suits = ['方块', '梅花', '红心', '黑桃'];
 
+String pointCardsBrief(Iterable<PlayingCard> cards) {
+  var fives = 0, tens = 0, kings = 0;
+  for (final c in cards) {
+    if (c.rank == Rank.five) fives++;
+    if (c.rank == Rank.ten) tens++;
+    if (c.rank == Rank.king) kings++;
+  }
+  return [
+    if (fives > 0) '5×$fives',
+    if (tens > 0) '10×$tens',
+    if (kings > 0) 'K×$kings',
+  ].join('·');
+}
+
 String cardName(PlayingCard c) => c.rank.isJoker
     ? ranks[c.rank.index]
     : '${suits[c.suit!.index]}${ranks[c.rank.index]}';
@@ -45,6 +59,21 @@ String bombName(Bomb bomb) => switch (bomb) {
   Bomb.spades510k => '黑桃510K',
   Bomb.joker => '王炸',
   Bomb.fourJokers => '双王炸',
+};
+
+String pairName(Rank r) => switch (r) {
+  Rank.smallJoker => '小王',
+  Rank.bigJoker => '大王',
+  _ => ranks[r.index],
+};
+
+String optionName(OptionalPlay p) => switch (p) {
+  OptionalPlay.pair => '对子',
+  OptionalPlay.triple => '坎',
+  OptionalPlay.twoPairs => '两组连对',
+  OptionalPlay.threePairs => '三组连对',
+  OptionalPlay.twoTriples => '两组连坎',
+  OptionalPlay.threeTriples => '三组连坎',
 };
 
 class Pip extends CustomPainter {

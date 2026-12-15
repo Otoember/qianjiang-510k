@@ -27,7 +27,7 @@ Map<Play, List<PlayingCard>> legalShapes(
   final result = <Play, List<PlayingCard>>{};
   final seen = <Object>{};
   void add(List<PlayingCard> cards) {
-    final p = Play.recognize(cards);
+    final p = Play.legal(cards, rules);
     if (p == null || (last != null && !p.beats(last, rules))) return;
     if (seen.add((p.pattern, p.rank, p.groups, p.bomb))) result[p] = cards;
   }
@@ -70,6 +70,11 @@ Map<Play, List<PlayingCard>> legalShapes(
   plays.sort((a, b) {
     final byPriority = priority(a).compareTo(priority(b));
     if (byPriority != 0) return byPriority;
+    if (a.pattern == Pattern.pair && b.pattern == Pattern.pair) {
+      return rules.pairOrder
+          .indexOf(a.rank!)
+          .compareTo(rules.pairOrder.indexOf(b.rank!));
+    }
     return (a.rank?.index ?? 0).compareTo(b.rank?.index ?? 0);
   });
   return {for (final p in plays) p: result[p]!};

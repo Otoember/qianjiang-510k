@@ -46,7 +46,15 @@ Duration computerWait(
   final deadline =
       Duration(seconds: view.rules.turnSeconds) -
       const Duration(milliseconds: 100);
-  return notices + thinkTime > deadline ? deadline : notices + thinkTime;
+  // Local games may expose the host's view during a bot turn. Use the
+  // actual acting seat, preserving all award and last-card notices.
+  final actor = view.seats.indexOf(view.turn ?? '');
+  final followingPartner =
+      actor >= 0 && played?.player == view.seats[actor ^ 2];
+  final delay = followingPartner
+      ? Duration(milliseconds: (thinkTime.inMilliseconds ~/ 2).clamp(0, 350))
+      : thinkTime;
+  return notices + delay > deadline ? deadline : notices + delay;
 }
 
 /// No strategy or hand search on timeout. Following a play always allows passing.

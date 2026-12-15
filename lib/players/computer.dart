@@ -1,7 +1,6 @@
 import '../next/omni_ai.dart';
 import '../next/public_ai.dart';
 import '../qianjiang_510k.dart';
-import 'strategy.dart';
 
 enum Difficulty {
   easy('入门'),
@@ -105,33 +104,58 @@ List<int>? chooseMove(GameView v, Difficulty difficulty) {
   if (v.turn != v.player || v.phase != Phase.playing) {
     throw StateError('Not the acting player');
   }
-  if (difficulty != Difficulty.easy) return advancedMove(v);
+  if (difficulty != Difficulty.easy) return publicMove(v);
   final options = suggestions(v);
   if (options.isEmpty) return null;
   List<int> ids(List<PlayingCard> cards) => [for (final c in cards) c.id];
   final first = options.first;
   if (first.length == v.ownHand.length) return ids(first);
+  final rp = RuleProfile(v.rules);
+  bool intact(PlayingCard card) {
+    final c = v.ownHand.where((x) => x.rank == card.rank).length;
+    return c < 4 || !rp.hasOrdinaryBombUpTo(c);
+  }
+
   // Beginners lead small, avoid covering a partner and take simple replies.
   if (v.freeLead) {
-    final singles = options.where((x) => x.length == 1);
+    final singles = options.where((x) => x.length == 1).toList();
+    if (v.rules.countLeftovers) {
+      final safeZeroPt = singles.where(
+        (x) => x.first.points == 0 && intact(x.first),
+      );
+      if (safeZeroPt.isNotEmpty) return ids(safeZeroPt.first);
+    }
     return ids(
-      singles.firstWhere(
-        (x) => v.ownHand.where((c) => c.rank == x.first.rank).length < 4,
-        orElse: () => singles.first,
-      ),
+      singles.firstWhere((x) => intact(x.first), orElse: () => singles.first),
     );
   }
   final me = v.seats.indexOf(v.player);
   final partner = v.seats[(me + 2) % 4];
   if (v.table.lastOrNull?.player == partner) return null;
+  final enemiesSafe = [1, 3].every((step) {
+    final n = v.remaining[v.seats[(me + step) % 4]]!;
+    return n == 0 || n > 4;
+  });
+  final firstPlay = Play.legal(first, v.rules);
   if (v.pendingScore < 10 &&
       v.ownHand.length > 8 &&
-      Play.recognize(first)?.bomb != null &&
-      [1, 3].every((step) {
-        final n = v.remaining[v.seats[(me + step) % 4]]!;
-        return n == 0 || n > 4;
-      })) {
+      firstPlay?.bomb != null &&
+      enemiesSafe) {
     return null;
+  }
+  if (v.rules.countLeftovers &&
+      v.pendingScore == 0 &&
+      enemiesSafe &&
+      firstPlay?.bomb == null &&
+      first.fold<int>(0, (a, c) => a + c.points) >= 10 &&
+      (firstPlay?.rank?.index ?? 12) < Rank.ace.index) {
+    // Try a zero-point non-bomb reply if available instead of gifting a 10/K.
+    final zeroPt = options.where(
+      (x) =>
+          Play.legal(x, v.rules)?.bomb == null &&
+          x.every((c) => c.points == 0 && intact(c)),
+    );
+    return zeroPt.isEmpty ? null : ids(zeroPt.first);
   }
   return ids(first);
 }

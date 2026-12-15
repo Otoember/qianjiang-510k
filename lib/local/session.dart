@@ -155,7 +155,7 @@ class LocalSession extends ChangeNotifier {
     _clock.reset(
       _autoPass ? autoPassDuration : Duration(seconds: rules.turnSeconds),
       onTimeout: () {
-        if (_background || online || scene != Scene.table) return;
+        if (_background || online || paused || scene != Scene.table) return;
         _applyLocal(timeoutMove(_match!.viewFor(turn)), timedOut: !_autoPass);
       },
     );
@@ -165,7 +165,7 @@ class LocalSession extends ChangeNotifier {
   void _schedule() {
     if (online) return;
     _botTimer?.cancel();
-    if (scene != Scene.table || _background || _awaitingReveal) {
+    if (scene != Scene.table || paused || _background || _awaitingReveal) {
       _clock.pause();
       return;
     }
@@ -179,7 +179,7 @@ class LocalSession extends ChangeNotifier {
       lastPlay: lastPlay,
     );
     _botTimer = Timer(_clock.remainingFor(wait), () {
-      if (_background || !botTurn || turn != id) return;
+      if (_background || paused || !botTurn || turn != id) return;
       final decision = computers.decide(_match!);
       _applyLocal(decision);
     });
@@ -283,12 +283,31 @@ class LocalSession extends ChangeNotifier {
   bool get isHost => actor == host && (!memberOnly || _server != null);
   bool get locked => online ? _remote != null : _match != null;
   bool get myMove => !online
-      ? !botTurn
+      ? !botTurn && !paused
       : (_remote?.turn == actor &&
             _remote?.phase == Phase.playing &&
             connectionError.isEmpty);
-  bool get paused =>
-      online && (connectionError.isNotEmpty || _remote?.phase == Phase.paused);
+  bool get paused => online
+      ? connectionError.isNotEmpty || _remote?.phase == Phase.paused
+      : _match?.phase == Phase.paused;
+  bool get waitingForNetwork =>
+      online && (connectionError.isNotEmpty || offline.isNotEmpty);
+  bool get canPause =>
+      scene == Scene.table &&
+      computers.levels.isNotEmpty &&
+      (!online || isHost) &&
+      !waitingForNetwork;
+
+  void setPaused(bool value) {
+    if (!canPause || paused == value) return;
+    if (online) {
+      _peer!.send(value ? 'pause' : 'resume');
+      return;
+    }
+    _match!.setPaused(host, value);
+    _schedule();
+    notifyListeners();
+  }
 
   Future<void> hostLan(String ip, String name) async {
     if (memberOnly) await _requireHost();
@@ -782,7 +801,7 @@ class LocalSession extends ChangeNotifier {
   }
 
   void act(List<int>? ids) {
-    if (covered || scene != Scene.table || botTurn) return;
+    if (paused || covered || scene != Scene.table || botTurn) return;
     if (online) {
       if (myMove) _peer!.send(ids == null ? 'pass' : 'play', {'ids': ids});
       return;
@@ -812,6 +831,9 @@ class LocalSession extends ChangeNotifier {
       if (bonus > 0) {
         notes.add('${side.label}喜钱 +$bonus');
         winFlash = true;
+      }
+      if (now.leftoverScore > old.leftoverScore) {
+        notes.add('${side.label}余牌 +${now.leftoverScore}');
       }
       if (grab > 0) notes.add('${side.label}抓分 +$grab');
     }
@@ -844,6 +866,7 @@ class LocalSession extends ChangeNotifier {
       'order': after.finishOrder,
       'mode': online ? (p2p ? '远程联机' : '同一 Wi-Fi') : (solo ? '单人练习' : '共用设备'),
       'target': after.rules.targetGames,
+      'rules': Wire.config(after.rules),
       'ended': after.matchOutcome != null,
       if (online || solo) 'me': online ? actor : host,
       'bots': computers.levels.keys.toList(),
@@ -855,6 +878,7 @@ class LocalSession extends ChangeNotifier {
             after.scores[t]!.capturedScore,
             after.scores[t]!.bombBonus,
             after.scores[t]!.finishBonus,
+            if (after.rules.countLeftovers) after.scores[t]!.leftoverScore,
           ],
       ],
       'credits': [

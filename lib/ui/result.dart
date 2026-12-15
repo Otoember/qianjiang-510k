@@ -1,6 +1,7 @@
 import '../local/session.dart';
 import '../qianjiang_510k.dart';
 import 'info.dart';
+import 'cards.dart' show pointCardsBrief;
 import 'kit.dart';
 import 'lan.dart';
 import 'table_score.dart' show teamColor;
@@ -12,8 +13,24 @@ String winner(Outcome value) => switch (value) {
 };
 
 class Settlement extends StatelessWidget {
-  const Settlement(this.s, {super.key});
+  const Settlement(this.s, {super.key, this.onViewLeftovers});
   final LocalSession s;
+  final VoidCallback? onViewLeftovers;
+
+  int _playerLeftoverScore(GameView v, String id) {
+    final cards = v.leftovers[id];
+    if (cards != null) {
+      return cards.fold<int>(0, (a, c) => a + c.points);
+    }
+    return s.ledger
+        .where(
+          (e) =>
+              e.game == v.game &&
+              e.source == ScoreSource.leftover &&
+              e.player == id,
+        )
+        .fold<int>(0, (a, e) => a + e.points);
+  }
 
   @override
   Widget build(BuildContext c) {
@@ -94,74 +111,120 @@ class Settlement extends StatelessWidget {
             const SizedBox(height: 5),
             SizedBox(
               height: 30,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  label('走牌顺序', color: muted, size: 13),
-                  const SizedBox(width: 10),
-                  for (final (i, id) in v.finishOrder.indexed) ...[
-                    if (i > 0)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 8),
-                        child: Icon(
-                          Icons.arrow_forward_rounded,
-                          color: muted,
-                          size: 15,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    label('走牌顺序', color: muted, size: 13),
+                    const SizedBox(width: 10),
+                    for (final (i, id) in v.finishOrder.indexed) ...[
+                      if (i > 0)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 8),
+                          child: Icon(
+                            Icons.arrow_forward_rounded,
+                            color: muted,
+                            size: 15,
+                          ),
                         ),
-                      ),
-                    Flexible(
-                      child: label(
+                      label(
                         id,
                         size: 14,
                         bold: true,
                         color: teamColor(Team.values[v.seats.indexOf(id) % 2]),
                       ),
-                    ),
+                    ],
+                    if (v.rules.countLeftovers) ...[
+                      for (final id in v.seats)
+                        if (!v.finishOrder.contains(id) &&
+                            _playerLeftoverScore(v, id) > 0) ...[
+                          const SizedBox(width: 12),
+                          label('·', color: muted, size: 14),
+                          const SizedBox(width: 8),
+                          label(
+                            id,
+                            size: 13,
+                            bold: true,
+                            color: teamColor(
+                              Team.values[v.seats.indexOf(id) % 2],
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          label(
+                            () {
+                              final pts = _playerLeftoverScore(v, id);
+                              final brief = v.leftovers[id] == null
+                                  ? ''
+                                  : pointCardsBrief(v.leftovers[id]!);
+                              return brief.isEmpty
+                                  ? '余牌 +$pts'
+                                  : '余牌 +$pts ($brief)';
+                            }(),
+                            size: 13,
+                            bold: true,
+                            color: gold,
+                          ),
+                        ],
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Command(
-                  '积分明细',
-                  () => bill(c, s),
-                  tone: Tone.glass,
-                  width: 110,
-                  height: 38,
-                ),
-                const SizedBox(width: 10),
-                Command(
-                  s.online ? (s.isHost ? '解散房间' : '退出房间') : '回大厅',
-                  s.online
-                      ? () => leaveNetwork(c, s)
-                      : s.finished
-                      ? () => s.lobby(dissolve: true)
-                      : () => leaveLocal(c, s),
-                  width: 105,
-                  height: 38,
-                ),
-                if (!s.finished && s.manual && s.isHost) ...[
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (onViewLeftovers != null) ...[
+                    Command(
+                      '查看余牌',
+                      onViewLeftovers,
+                      tone: Tone.glass,
+                      width: 105,
+                      height: 38,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Command(
+                    '积分明细',
+                    () => bill(c, s),
+                    tone: Tone.glass,
+                    width: 110,
+                    height: 38,
+                  ),
                   const SizedBox(width: 10),
-                  Command('结束比赛', s.endMatch, width: 110, height: 38),
+                  Command(
+                    s.online ? (s.isHost ? '解散房间' : '退出房间') : '回大厅',
+                    s.online
+                        ? () => leaveNetwork(c, s)
+                        : s.finished
+                        ? () => s.lobby(dissolve: true)
+                        : () => leaveLocal(c, s),
+                    width: 105,
+                    height: 38,
+                  ),
+                  if (!s.finished && s.manual && s.isHost) ...[
+                    const SizedBox(width: 10),
+                    Command('结束比赛', s.endMatch, width: 110, height: 38),
+                  ],
+                  const SizedBox(width: 10),
+                  Command(
+                    s.isHost && !s.canHost
+                        ? '开房权限已到期'
+                        : !s.isHost
+                        ? '等待房主'
+                        : s.finished
+                        ? '返回房间'
+                        : '准备下一局',
+                    s.isHost && s.canHost ? s.returnRoom : null,
+                    tone: Tone.flame,
+                    width: 145,
+                    height: 38,
+                  ),
                 ],
-                const SizedBox(width: 10),
-                Command(
-                  s.isHost && !s.canHost
-                      ? '开房权限已到期'
-                      : !s.isHost
-                      ? '等待房主'
-                      : s.finished
-                      ? '返回房间'
-                      : '准备下一局',
-                  s.isHost && s.canHost ? s.returnRoom : null,
-                  tone: Tone.flame,
-                  width: 145,
-                  height: 38,
-                ),
-              ],
+              ),
             ),
           ],
         ),
@@ -229,13 +292,51 @@ class Settlement extends StatelessWidget {
             children: [
               for (final id in [v.seats[t.index], v.seats[t.index + 2]])
                 Expanded(
-                  child: Row(
-                    children: [
-                      Portrait(s.face(id), d: 29, tint: tint),
-                      const SizedBox(width: 6),
-                      Flexible(child: label(id, bold: true, size: 14)),
-                      const SizedBox(width: 4),
-                    ],
+                  child: Builder(
+                    builder: (_) {
+                      final rank = v.finishOrder.indexOf(id);
+                      final leftPts = rank < 0 && v.rules.countLeftovers
+                          ? _playerLeftoverScore(v, id)
+                          : null;
+                      return Row(
+                        children: [
+                          Portrait(s.face(id), d: 29, tint: tint),
+                          const SizedBox(width: 6),
+                          Flexible(child: label(id, bold: true, size: 14)),
+                          if (v.rules.countLeftovers) ...[
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (leftPts ?? 0) > 0
+                                    ? gold.withValues(alpha: .16)
+                                    : Colors.white.withValues(alpha: .06),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: (leftPts ?? 0) > 0
+                                      ? gold.withValues(alpha: .55)
+                                      : line,
+                                ),
+                              ),
+                              child: label(
+                                rank >= 0
+                                    ? '第${rank + 1}名'
+                                    : (leftPts! > 0 ? '+$leftPts' : '0分'),
+                                size: 11,
+                                bold: true,
+                                color: rank == 0 || (leftPts ?? 0) > 0
+                                    ? gold
+                                    : muted,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: 4),
+                        ],
+                      );
+                    },
                   ),
                 ),
             ],
@@ -247,7 +348,8 @@ class Settlement extends StatelessWidget {
               children: [
                 for (final (text, value) in [
                   ('抓牌分', score.capturedScore),
-                  ('喜钱', score.bombBonus),
+                  if (v.rules.countLeftovers) ('余牌分', score.leftoverScore),
+                  if (v.rules.bonusEnabled) ('喜钱', score.bombBonus),
                   ('走牌奖励', score.finishBonus),
                 ])
                   Expanded(

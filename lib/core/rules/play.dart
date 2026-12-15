@@ -79,7 +79,26 @@ final class Play {
     };
   }
 
+  bool allowed(RuleConfig rules) => switch (pattern) {
+    Pattern.single => true,
+    Pattern.bomb => !rules.disabledBombs.contains(bomb),
+    Pattern.pair => !rules.disabledPlays.contains(OptionalPlay.pair),
+    Pattern.triple => !rules.disabledPlays.contains(OptionalPlay.triple),
+    Pattern.pairRun => !rules.disabledPlays.contains(
+      groups == 2 ? OptionalPlay.twoPairs : OptionalPlay.threePairs,
+    ),
+    Pattern.tripleRun => !rules.disabledPlays.contains(
+      groups == 2 ? OptionalPlay.twoTriples : OptionalPlay.threeTriples,
+    ),
+  };
+
+  static Play? legal(List<PlayingCard> cards, RuleConfig rules) {
+    final play = recognize(cards);
+    return play != null && play.allowed(rules) ? play : null;
+  }
+
   bool beats(Play previous, RuleConfig rules) {
+    if (!allowed(rules)) return false;
     if (bomb != previous.bomb) {
       // Ordinary plays have index -1, below every bomb.
       final order = rules.bombOrder;

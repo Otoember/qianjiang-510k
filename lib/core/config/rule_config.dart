@@ -26,19 +26,35 @@ enum Bomb {
   fourJokers,
 }
 
+/// Singles are always available so a player can finish any hand.
+enum OptionalPlay {
+  pair,
+  triple,
+  twoPairs,
+  threePairs,
+  twoTriples,
+  threeTriples,
+}
+
 final class RuleConfig {
   RuleConfig({
     this.direction = Direction.clockwise,
     this.teamMode = TeamMode.selectedSeats,
     this.targetGames = 1,
     this.turnSeconds = defaultTurnSeconds,
+    this.countLeftovers = false,
+    this.bonusEnabled = true,
+    Set<Bomb> disabledBombs = const {},
+    Set<OptionalPlay> disabledPlays = const {},
     this.sixBonus = 100,
     this.sevenBonus = 200,
     this.eightBonus = 400,
     this.fourJokersBonus = 400,
     List<Bomb> bombOrder = defaultBombOrder,
     List<Rank> pairOrder = Rank.values,
-  }) : bombOrder = _order(bombOrder, Bomb.values),
+  }) : disabledBombs = Set.unmodifiable(disabledBombs),
+       disabledPlays = Set.unmodifiable(disabledPlays),
+       bombOrder = _order(bombOrder, Bomb.values),
        pairOrder = _order(pairOrder, Rank.values) {
     RangeError.checkValueInInterval(
       turnSeconds,
@@ -54,7 +70,7 @@ final class RuleConfig {
     }
   }
 
-  static const version = 'qianjiang-510k/2';
+  static const version = 'qianjiang-510k/4';
   static const defaultTurnSeconds = 30,
       minTurnSeconds = 5,
       maxTurnSeconds = 300;
@@ -88,13 +104,18 @@ final class RuleConfig {
   final int? targetGames;
   final List<Bomb> bombOrder;
   final List<Rank> pairOrder;
+  final bool countLeftovers, bonusEnabled;
+  final Set<Bomb> disabledBombs;
+  final Set<OptionalPlay> disabledPlays;
   final int sixBonus, sevenBonus, eightBonus, fourJokersBonus;
 
-  int bonus(Bomb? bomb) => switch (bomb) {
-    Bomb.six => sixBonus,
-    Bomb.seven => sevenBonus,
-    Bomb.eight => eightBonus,
-    Bomb.fourJokers => fourJokersBonus,
-    _ => 0,
-  };
+  int bonus(Bomb? bomb) => !bonusEnabled || disabledBombs.contains(bomb)
+      ? 0
+      : switch (bomb) {
+          Bomb.six => sixBonus,
+          Bomb.seven => sevenBonus,
+          Bomb.eight => eightBonus,
+          Bomb.fourJokers => fourJokersBonus,
+          _ => 0,
+        };
 }

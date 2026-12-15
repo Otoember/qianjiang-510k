@@ -45,10 +45,15 @@ final class GameEngine {
   final _offline = <String>{};
   final _history = <GameResult>[];
   Phase _phase = Phase.waiting;
+  bool _hostPaused = false;
   Deal? _deal;
 
-  Phase get phase => _phase;
-  String? get turn => switch (_phase) {
+  // A reconnect must never release the host's own pause.
+  Phase get phase =>
+      _phase == Phase.playing && (_hostPaused || _offline.isNotEmpty)
+      ? Phase.paused
+      : _phase;
+  String? get turn => switch (phase) {
     Phase.playing || Phase.paused => _deal!.turn,
     _ => null,
   };
@@ -112,20 +117,27 @@ final class GameEngine {
     _phase = Phase.ended;
   }
 
+  void setPaused(String actor, bool value) {
+    _requireHost(actor);
+    if (_phase != Phase.playing) {
+      throw const RuleViolation(Violation.wrongPhase);
+    }
+    if (_offline.isNotEmpty) throw const RuleViolation(Violation.offline);
+    _hostPaused = value;
+  }
+
   /// Called only by the host's connection monitor.
   void disconnect(String player) {
     _checkPlayer(player);
     if (_phase == Phase.ended) throw const RuleViolation(Violation.wrongPhase);
     _offline.add(player);
     _ready.remove(player);
-    if (_phase == Phase.playing) _phase = Phase.paused;
   }
 
   /// The transport must authenticate and resynchronize this peer first.
   void confirmResynced(String player) {
     _checkPlayer(player);
     _offline.remove(player);
-    if (_phase == Phase.paused && _offline.isEmpty) _phase = Phase.playing;
   }
 
   GameView viewFor(String player) {

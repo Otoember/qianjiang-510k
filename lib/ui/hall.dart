@@ -50,7 +50,11 @@ class Hall extends StatelessWidget {
                         '授权',
                         () => authorization(c, s),
                       ),
-                    (Icons.menu_book_rounded, '规则', () => rulesDialog(c)),
+                    (
+                      Icons.menu_book_rounded,
+                      '规则',
+                      () => rulesDialog(c, s.rules),
+                    ),
                     (Icons.history_rounded, '战绩', () => historyDialog(c, s)),
                     (Icons.settings_outlined, '设置', () => preferences(c, s)),
                   ])

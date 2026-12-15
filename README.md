@@ -10,12 +10,43 @@
 
 [查看积分明细](docs/previews/windows-047/scores.png) · [无牌可接提示](docs/previews/windows-048/auto-pass.png)
 
-## Windows 与安卓 0.4.18 开发版
+## Windows 与安卓 0.4.25+31
+
+[下载 0.4.25](https://github.com/Otoember/qianjiang-510k/releases/tag/v0.4.25) · [Windows 电脑版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/510K-Windows-x64-0.4.25.zip) · [安卓完整版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/510K-Android-arm64-full-0.4.25.apk) · [安卓成员版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/510K-Android-arm64-member-0.4.25.apk)
+
+0.4.25 延续第 4 版联机规则。标准和进阶 AI 按房间禁用项、牌型顺序和计分方式评估出牌。结算中点击「查看余牌」可返回摊牌画面，点「查看结算」返回。开启余牌计分时，牌桌标亮分牌，积分明细列出各人的 5、10、K 张数和得分。
+
+本版新保存的战绩可在「战绩 → 查看详情 → 本局规则」查看当时的房间设置。「得分明细」优先显示终局加分。旧战绩缺少玩法记录时不提供回看入口。
+
+和 AI 打牌时，点牌桌右上角的暂停键（Ⅱ），再点「继续游戏」从原来的剩余时间接着打。暂停会保留已选手牌，停止 AI 出牌、出牌倒计时和自动过牌。单人练习、含 AI 的共用设备对局都可使用。联机房有 AI 时仅房主能暂停和继续，纯真人对局保持原样。退出牌局会丢失未完成的进度。
+
+Windows、安卓完整版和成员版均使用第 4 版规则协议。使用 0.4.23 及更早版本的玩家需要先更新才能加入新版房间。局域网网页访客可使用新版房主提供的页面。
+
+房主开局前进入「玩法设置」，可调整炸弹与对子大小，禁用指定炸弹或普通牌型，分别开关喜钱和同队余牌计分。默认沿用原玩法。
+
+例如要禁止一大一小的王炸，同时让五炸小于红心 510K，在「炸弹排序」关闭「王炸」，点「五炸」旁的上箭头一次，核对底部从小到大的顺序后点击「保存规则」。若还需调整计分，可以在保存前切换到「对局与计分」。开启「同队余牌计分」后，无论剩一人还是两人，手中的 5、10、K 都计入持有人所在队的余牌分。
+
+场景切换时，旧曲保持播放至新曲就绪，再进行 1.65 秒等功率交叉淡化。结算前用 0.95 秒淡出。
+
+队友仍压住桌面时，AI 优先让牌并缩短等待，保留拦截和直接走完的机会。详见[策略和对战记录](docs/ADVANCED_AI.md)。
+
+大厅点「设置 → 声音」，对局中点「查看规则」，向下滚动至「声音」。背景音乐与游戏音效可分别调节，点扬声器或音符图标静音。音量保存在当前设备。浏览器访客页未加入音频。
+
+| 场景 | 曲目 | 速度 |
+|---|---|---|
+| 大厅 | [湖上清风](assets/audio/lake.mp3) | 84 BPM |
+| 房间 | [灯下等友](assets/audio/lantern.mp3) | 104 BPM |
+| 对局 | [水巷行牌](assets/audio/river.mp3) | 96 BPM |
+| 首家走完或剩余总牌数不超过 24 张 | [龙舟争先](assets/audio/race.mp3) | 124 BPM |
+
+四首乐曲和 36 个事件音效均由 [合成脚本](tool/compose.py) 生成。项目已包含音频文件。重新生成时，在装有 NumPy、SciPy 和 FFmpeg 的环境中从项目根目录运行 `python tool/compose.py`。
+
 
 [牌型提示](docs/previews/table-0410/play.png) · [头像报单](docs/previews/table-0410/single.png) · [头像报双](docs/previews/table-0410/double.png) · [八炸特效视频](docs/previews/table-0410/eight.mp4)
 
-- Windows x64 在本地发布目录 `dist/510K-Windows-x64/` 运行 `qianjiang_510k.exe`，也可用已有桌面快捷方式。分发时请使用完整的 dist/510K-Windows-x64.zip，解压后运行。仓库只提供源码和预览，构建环境见下文。
-- Android ARM64 的 0.4.4 已在小米 14 Ultra（Android 16）上验证安装和启动。0.4.5 试用包含预选修复，尚未验证真机安装。0.4.18 提供 Windows 完整版及 Android ARM64 完整版、成员版。原生 iOS 需 Mac 和 Xcode 构建。
+- Windows x64 版完整解压 ZIP 后运行文件夹内的 `qianjiang_510k.exe`，保留同目录的 DLL 和 data 文件夹。
+- Android ARM64 版文件名中的 full 表示完整版，member 表示成员版。两款 APK 采用 release 模式构建并沿用 0.4.24 的调试签名。升级时请选用相同类型的 APK。
+- 三个安装包的 [SHA-256 校验值](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/SHA256-0.4.25.txt) 与发布附件一一对应。原生 iOS 需 Mac 和 Xcode 构建。
 - 参加联机的好友请使用同一版本。用手机浏览器扫房主的二维码也能参加同一 Wi-Fi 下的游戏。
 
 ## 安卓成员版

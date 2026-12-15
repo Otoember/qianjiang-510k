@@ -39,7 +39,7 @@ final class TablePlay {
 enum HandCall { single, pair }
 
 /// During play only ownHand contains unplayed cards. After closure the
-/// discarded hands are public and cannot be played or scored.
+/// remaining hands are public. Any leftover credit is already in the scores.
 final class GameView {
   GameView({
     required this.player,

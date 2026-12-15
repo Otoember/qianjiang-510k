@@ -1,4 +1,7 @@
 import 'dart:convert';
+
+import '../audio/game_audio.dart';
+
 import 'dart:typed_data';
 
 import '../players/avatar.dart';
@@ -140,7 +143,12 @@ class Command extends StatelessWidget {
             type: MaterialType.transparency,
             child: InkWell(
               borderRadius: radius,
-              onTap: onTap,
+              onTap: onTap == null
+                  ? null
+                  : () {
+                      GameAudio.current?.effect(Cue.tap);
+                      onTap!();
+                    },
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
@@ -337,7 +345,13 @@ class Band extends StatelessWidget {
 
 /// Give the focused field the full height when the landscape keyboard opens.
 class ActionBody extends StatelessWidget {
-  const ActionBody({super.key, required this.children, required this.action});
+  const ActionBody({
+    super.key,
+    required this.children,
+    required this.action,
+    this.pinAction = false,
+  });
+  final bool pinAction;
   final List<Widget> children;
   final Widget action;
   @override
@@ -359,6 +373,7 @@ class ActionBody extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Flexible(
+            fit: pinAction ? FlexFit.tight : FlexFit.loose,
             child: Row(
               children: [
                 Expanded(

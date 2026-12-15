@@ -7,8 +7,75 @@ import 'package:qianjiang_510k/next/public_ai.dart';
 import 'package:qianjiang_510k/qianjiang_510k.dart';
 
 import 'deal_fixture.dart';
+import 'fixtures.dart' show cards;
 
 void main() {
+  test('按花色独立禁用 510K，出掉关键牌后重新计算可组成的套数和手数', () {
+    final h = cards('5TK', suit: Suit.hearts);
+    final small = cards('5', suit: Suit.clubs).single;
+    final r = RuleConfig(disabledBombs: {Bomb.hearts510k});
+    final rp = RuleProfile(r);
+    final plan = HandPlan(r);
+    final hand = [...h, small];
+    final counts = rankCounts(h);
+    expect(rp.countEnabled510kSets(hand, rankCounts(hand)), 1);
+    final afterMixed = rp.countEnabled510kSets(hand, counts, [h.first]);
+    final afterPure = rp.countEnabled510kSets(hand, counts, [small]);
+    expect(afterMixed, 1);
+    expect(afterPure, 0);
+    expect(plan.turns(counts, afterMixed), 1);
+    expect(plan.turns(counts, afterPure), 3);
+    final pureOnly = RuleProfile(RuleConfig(disabledBombs: {Bomb.mixed510k}));
+    final two = [...h, ...cards('5TK', suit: Suit.clubs)];
+    expect(pureOnly.countEnabled510kSets(two, rankCounts(two)), 2);
+  });
+
+  test('五种 510K 开关的 32 种组合都与实体牌穷举一致', () {
+    const kinds = [
+      Bomb.mixed510k,
+      Bomb.diamonds510k,
+      Bomb.clubs510k,
+      Bomb.hearts510k,
+      Bomb.spades510k,
+    ];
+    final random = Random(20261215);
+    final pool = Deck.cards.where((c) => c.points != 0).toList();
+    for (var mask = 0; mask < 32; mask++) {
+      final r = RuleConfig(
+        disabledBombs: {
+          for (final (i, b) in kinds.indexed)
+            if (mask & (1 << i) != 0) b,
+        },
+      );
+      final rp = RuleProfile(r);
+      int best(List<PlayingCard> hand) {
+        var result = 0;
+        for (final a in hand.where((c) => c.rank == Rank.five)) {
+          for (final b in hand.where((c) => c.rank == Rank.ten)) {
+            for (final k in hand.where((c) => c.rank == Rank.king)) {
+              final group = [a, b, k];
+              if (Play.legal(group, r) == null) continue;
+              result = max(
+                result,
+                1 + best(hand.where((c) => !group.contains(c)).toList()),
+              );
+            }
+          }
+        }
+        return result;
+      }
+
+      for (var deal = 0; deal < 12; deal++) {
+        final hand = (pool..shuffle(random)).take(6 + deal % 4).toList();
+        expect(
+          rp.countEnabled510kSets(hand, rankCounts(hand)),
+          best(hand),
+          reason: 'mask=$mask deal=$deal',
+        );
+      }
+    }
+  });
+
   // No higher ordinary triple in B's hand, but two fours and a joker bomb.
   GameEngine replyTo(String lead, {bool lastCard = false}) {
     final g = startGame(
@@ -204,5 +271,98 @@ void main() {
       expect(g.phase, Phase.ended);
     }
     expect(searched, isTrue);
+  });
+
+  test('开启同队余牌计分且队友已走完时，直接收尾必败则过牌保留大牌争分', () {
+    GameEngine buildPosition({required bool countLeftovers}) {
+      // 全副 24 张分牌已全部分配在 B/C/D，随机补齐牌均为 0 分：
+      // B 初始 12 张分牌(100分)，开局甩掉后 70 分，手留 33678955KK(30分)；
+      // C 初始 6 张分牌(50分)，全部甩完先走第1名；
+      // D 初始 6 张分牌(50分)全在手中；A 只留一对大王 XX。
+      final g = startGame(
+        rules: RuleConfig(
+          direction: Direction.counterclockwise,
+          countLeftovers: countLeftovers,
+        ),
+        random: ArrangedRandom([
+          'XX3',
+          '33678955KK455TTTTKK',
+          'A55TTKK',
+          '46789JQ55TTKK',
+        ], starter: 1),
+      );
+      g.shed(keep: 11); // B 抓 70 分，留 33678955KK4
+      g.play('B', [g.viewFor('B').ownHand.last.id]); // B 出 4
+      g.pass('A');
+      g.pass('D');
+      g.play('C', [g.viewFor('C').ownHand.first.id]); // C 用 A 接牌
+      g.passToLeader();
+      g.shed(); // C 抓 50 分并第 1 名走完，A 接风
+      expect(g.current.finishOrder, ['C']);
+      expect(g.turn, 'A');
+      g.shed(keep: 3); // A 留 XX3
+      g.play('A', [g.viewFor('A').ownHand.last.id]); // A 出 3
+      g.play('D', [g.viewFor('D').ownHand.first.id]); // D 出 4
+      g.play('B', [g.viewFor('B').ownHand[2].id]); // B 出 6
+      g.passToLeader();
+      expect(g.turn, 'B');
+      g.leadFirst(2); // B 领出 0 分对 33，轮到 A(剩 XX，全场共 37 张 > 18)
+      expect(g.turn, 'A');
+      expect(g.current.pendingScore, 0);
+      return g;
+    }
+
+    final off = buildPosition(countLeftovers: false);
+    final on = buildPosition(countLeftovers: true);
+    final bots = ComputerSeats();
+    for (final level in [Difficulty.normal, Difficulty.hard]) {
+      bots.levels['A'] = level;
+      // 不计余牌时直接出完一对大王拿 1-2 名奖励 (50+50 > 70) 锁定胜局
+      expect(bots.decide(off), hasLength(2));
+      // 开启同队余牌计分时直接出完为 100 比 150 必败，应过牌保留双大王后续抓分
+      expect(bots.decide(on), isNull);
+    }
+  });
+
+  test('禁用四炸等自定规则下拆牌手数随规则变化，标准档保持暗牌置换不变性', () {
+    final fourOfAKind = List<int>.filled(Rank.values.length, 0)..[0] = 4;
+    expect(HandPlan(RuleConfig()).turns(List.of(fourOfAKind)), 1);
+    expect(
+      HandPlan(
+        RuleConfig(
+          disabledBombs: {Bomb.four},
+          disabledPlays: {OptionalPlay.triple},
+        ),
+      ).turns(List.of(fourOfAKind)),
+      2,
+    );
+    expect(
+      HandPlan(
+        RuleConfig(
+          disabledBombs: {Bomb.four},
+          disabledPlays: {OptionalPlay.pair, OptionalPlay.triple},
+        ),
+      ).turns(List.of(fourOfAKind)),
+      4,
+    );
+
+    final customRules = RuleConfig(
+      countLeftovers: true,
+      bonusEnabled: false,
+      disabledBombs: {Bomb.four, Bomb.joker},
+      disabledPlays: {OptionalPlay.twoPairs},
+      pairOrder: Rank.values.reversed.toList(),
+    );
+    final h = Deck.deal(random: Random(19));
+    final first = startGame(
+      rules: customRules,
+      random: ArrangedRandom.withCards(h),
+    );
+    final second = startGame(
+      rules: customRules,
+      random: ArrangedRandom.withCards([h[0], h[3], h[2], h[1]]),
+    );
+    final bots = ComputerSeats()..levels['A'] = Difficulty.normal;
+    expect(bots.decide(first), bots.decide(second));
   });
 }

@@ -4,6 +4,8 @@ import 'package:qr/qr.dart';
 import '../local/session.dart';
 import '../qianjiang_510k.dart';
 import 'kit.dart';
+import 'cards.dart';
+export 'rule_summary.dart' show rulesDialog;
 import 'table_score.dart';
 
 export 'history.dart' show historyDialog;
@@ -20,44 +22,6 @@ Future<void> leaveLocal(BuildContext c, LocalSession s) async {
   )) {
     s.lobby(dissolve: true);
   }
-}
-
-void rulesDialog(BuildContext c) {
-  const sections = [
-    ('开局与组队', '四人玩两副牌，每人 27 张。坐对面的是队友，每局随机选一人先出。'),
-    (
-      '出牌顺序',
-      '从小到大为 3 到 A、2、黑 Joker（小王）、红 Joker（大王）。单张、对子、坎都要同型且更大。两组连对只能升一级，三组连对、两组或三组连坎可以跳级。连牌不含 2 和王。',
-    ),
-    (
-      '炸弹 · 从小到大',
-      '杂色 510K ＜ 四炸 ＜ 王炸 ＜ 方块 510K ＜ 梅花 510K ＜ 红心 510K ＜ 五炸 ＜ 黑桃 510K ＜ 六炸 ＜ 七炸 ＜ 八炸 ＜ 双王炸。普通炸弹同张数比点数。允许拆炸。',
-    ),
-    (
-      '拿分与接风',
-      '5 计 5 分，10 和 K 各计 10 分。其余玩家都过后由最后出牌者收分再领出。过后可重新跟牌。有人出完立即收分，队友接风，不可再压。',
-    ),
-    (
-      '胜负',
-      '喜钱出牌即得，被压仍保留。同队两人走完即结束，余牌作废。12 走加 50，13 走加 20，23 走不加分。按抓分、喜钱与奖励总和定胜负。',
-    ),
-  ];
-  sheet<void>(
-    c,
-    '潜江玩法',
-    Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final (name, body) in sections) ...[
-          label(name, color: gold, bold: true, size: 16),
-          const SizedBox(height: 5),
-          Text(body, style: type(14).copyWith(height: 1.55)),
-          const SizedBox(height: 13),
-        ],
-      ],
-    ),
-    width: 540,
-  );
 }
 
 Future<void> copyInvite(BuildContext c, LocalSession s) async {
@@ -166,11 +130,15 @@ void bill(BuildContext c, LocalSession s) {
         final v = s.view;
         final entries = s.ledger;
         final credits = entries.reversed.where(
-          (e) => e.source != ScoreSource.pending,
+          (e) => e.game == v.game && e.source != ScoreSource.pending,
         );
         final multi = v.rules.targetGames != 1;
         Widget row(Team? team) {
           final score = v.scores[team];
+          final totalIndex =
+              3 +
+              (v.rules.countLeftovers ? 1 : 0) +
+              (v.rules.bonusEnabled ? 1 : 0);
           final color = team == null ? muted : teamColor(team);
           return Container(
             margin: const EdgeInsets.only(bottom: 4),
@@ -186,7 +154,8 @@ void bill(BuildContext c, LocalSession s) {
                 for (final (i, value) in [
                   team?.label ?? '队伍',
                   score?.capturedScore ?? '抓分',
-                  score?.bombBonus ?? '喜钱',
+                  if (v.rules.countLeftovers) score?.leftoverScore ?? '余牌分',
+                  if (v.rules.bonusEnabled) score?.bombBonus ?? '喜钱',
                   score?.finishBonus ?? '走牌奖励',
                   score?.totalScore ?? '本局总分',
                   if (multi) team == null ? '累计' : matchTotal(v, team),
@@ -197,11 +166,13 @@ void bill(BuildContext c, LocalSession s) {
                         '$value',
                         size: team == null
                             ? 13
-                            : i == 4
+                            : i == totalIndex
                             ? 20
                             : 16,
-                        color: team == null || i == 0 || i >= 4 ? color : paper,
-                        bold: team != null && (i == 0 || i == 4),
+                        color: team == null || i == 0 || i >= totalIndex
+                            ? color
+                            : paper,
+                        bold: team != null && (i == 0 || i == totalIndex),
                       ),
                     ),
                   ),
@@ -236,7 +207,18 @@ void bill(BuildContext c, LocalSession s) {
                   children: [
                     SizedBox(
                       width: 68,
-                      child: label('第 ${e.trick} 轮', color: muted, size: 13),
+                      child: label(
+                        e.source == ScoreSource.leftover ||
+                                e.source == ScoreSource.finish
+                            ? '终局'
+                            : '第 ${e.trick} 轮',
+                        color:
+                            e.source == ScoreSource.leftover ||
+                                e.source == ScoreSource.finish
+                            ? gold
+                            : muted,
+                        size: 13,
+                      ),
                     ),
                     SizedBox(
                       width: 52,
@@ -249,12 +231,35 @@ void bill(BuildContext c, LocalSession s) {
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: label(e.player),
+                        child: Builder(
+                          builder: (_) {
+                            final brief =
+                                e.source == ScoreSource.leftover &&
+                                    v.leftovers[e.player] != null
+                                ? pointCardsBrief(v.leftovers[e.player]!)
+                                : '';
+                            if (brief.isEmpty) return label(e.player);
+                            return Row(
+                              children: [
+                                Flexible(child: label(e.player)),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: label(
+                                    '($brief)',
+                                    size: 12,
+                                    color: muted,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
                     ),
                     SizedBox(
                       width: 74,
                       child: label(switch (e.source) {
+                        ScoreSource.leftover => '余牌分',
                         ScoreSource.capture => '抓分',
                         ScoreSource.bomb => '喜钱',
                         ScoreSource.finish => '走牌奖励',

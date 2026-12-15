@@ -16,6 +16,8 @@ import 'package:flutter/services.dart'
 import '../local/session.dart';
 import '../players/avatar.dart';
 import 'kit.dart';
+import 'sound.dart';
+import '../audio/game_audio.dart';
 
 /// Re-encode only a center square. Original bytes, EXIF and paths stay local.
 Future<String> thumbnail(Uint8List data) async {
@@ -324,6 +326,10 @@ class _ProfileState extends State<_Profile> {
             ),
           ),
           const SizedBox(width: 8),
+          if (!joining && GameAudio.current != null) ...[
+            const SoundButton(),
+            const SizedBox(width: 8),
+          ],
           Command(
             joining ? '确认入座' : '保存设置',
             busy ? null : save,

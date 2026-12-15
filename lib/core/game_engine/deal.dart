@@ -77,7 +77,7 @@ final class Deal {
     if (cards.length != ids.length) {
       throw const RuleViolation(Violation.notOwned);
     }
-    final play = Play.recognize(cards);
+    final play = Play.legal(cards, rules);
     if (play == null) throw const RuleViolation(Violation.invalidPlay);
     if (table.isNotEmpty && !play.beats(table.last.play, rules)) {
       throw const RuleViolation(Violation.tooWeak);
@@ -103,7 +103,13 @@ final class Deal {
     _settle(context, ended: ended);
     if (!ended) return (accepted, null);
 
-    // The teammate already went out. Unplayed cards are discarded unscored.
+    if (rules.countLeftovers) {
+      for (final id in seats) {
+        if (this.hand(id).isNotEmpty) {
+          book.creditLeftovers(_context(id, at), this.hand(id));
+        }
+      }
+    }
     book.finish(context, finishOrder.indexOf(turn) + 1, finishOrder.length);
     // Reveal discarded cards only after scoring. Keep live hands empty.
     final result = GameResult(book, finishOrder, {

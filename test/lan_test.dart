@@ -87,6 +87,47 @@ void main() {
     await command('A', 'start');
   }
 
+  test('自定义禁用与计分开关同步到四个座位，余牌分与累计一致', () async {
+    final config = Wire.config(
+      RuleConfig(
+        countLeftovers: true,
+        bonusEnabled: false,
+        disabledBombs: {Bomb.joker},
+        disabledPlays: {OptionalPlay.twoPairs},
+        bombOrder: Bomb.values.reversed.toList(),
+        pairOrder: Rank.values.reversed.toList(),
+      ),
+    );
+    await command('A', 'config', {'config': config});
+    await start();
+    for (final id in players) {
+      expect(Wire.config(view(id).rules), config);
+    }
+    final first = view('A').turn!;
+    final other = Team.values[1 - players.indexOf(first) % 2];
+    while (server.room.stage == 'table') {
+      final id = view('A').turn!;
+      final v = view(id);
+      if (v.freeLead) {
+        await command(id, 'play', {
+          'ids': [v.ownHand.first.id],
+        });
+      } else {
+        await command(id, 'pass');
+      }
+    }
+    for (final id in players) {
+      final v = view(id);
+      expect(v.leftovers, hasLength(2));
+      final expected = v.leftovers.values
+          .expand((x) => x)
+          .fold<int>(0, (a, c) => a + c.points);
+      expect(expected, greaterThan(0));
+      expect(v.scores[other]!.leftoverScore, expected);
+      expect(v.cumulativeScores[other], expected);
+    }
+    expect(errors, isEmpty);
+  });
   test('真实套接字四人两局，四份视图、出牌、过牌、累计及终局一致', () async {
     await command('A', 'config', {
       'config': Wire.config(
@@ -240,6 +281,15 @@ void main() {
     await command('A', 'admin', settings);
     expect(peers['B']!.current!['bots'], hasLength(2));
     await start();
+    await command('A', 'pause');
+    expect(view('B').phase, Phase.paused);
+    final pausedTurn = server.room.turnNumber;
+    final left = peers['B']!.current!['turnMs'];
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await command('A', 'resume');
+    expect(view('B').phase, Phase.playing);
+    expect(server.room.turnNumber, pausedTurn);
+    expect(peers['B']!.current!['turnMs'], closeTo(left, 50));
     final saved = view('B').ownHand.toList();
     peers['B']!.background(true);
     await until(() => view('A').phase == Phase.paused);

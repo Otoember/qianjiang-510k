@@ -74,26 +74,262 @@ List<int> rankCounts(Iterable<PlayingCard> cards) {
   return counts;
 }
 
-/// Order spare 5/10/K suits ahead of suited-510K cards so bitmask selection
-/// (`options & -options`) never destroys a suited 510K when a spare card exists.
-List<PlayingCard> preserveSuitedOrder(List<PlayingCard> hand) {
+/// Rule-aware capability & bomb-tier profile for custom gameplay settings.
+class RuleProfile {
+  final RuleConfig rules;
+  late final bool pairAllowed = !rules.disabledPlays.contains(
+    OptionalPlay.pair,
+  );
+  late final bool tripleAllowed = !rules.disabledPlays.contains(
+    OptionalPlay.triple,
+  );
+  late final bool twoPairsAllowed = !rules.disabledPlays.contains(
+    OptionalPlay.twoPairs,
+  );
+  late final bool threePairsAllowed = !rules.disabledPlays.contains(
+    OptionalPlay.threePairs,
+  );
+  late final bool twoTriplesAllowed = !rules.disabledPlays.contains(
+    OptionalPlay.twoTriples,
+  );
+  late final bool threeTriplesAllowed = !rules.disabledPlays.contains(
+    OptionalPlay.threeTriples,
+  );
+  late final bool anyPairCombo =
+      pairAllowed || twoPairsAllowed || threePairsAllowed;
+  late final bool anyTripleCombo =
+      tripleAllowed || twoTriplesAllowed || threeTriplesAllowed;
+  late final bool jokerBombAllowed = !rules.disabledBombs.contains(Bomb.joker);
+  late final bool fourJokersAllowed = !rules.disabledBombs.contains(
+    Bomb.fourJokers,
+  );
+  late final bool mixed510kAllowed = !rules.disabledBombs.contains(
+    Bomb.mixed510k,
+  );
+  late final List<Bomb> activeBombs = [
+    for (final b in rules.bombOrder)
+      if (!rules.disabledBombs.contains(b)) b,
+  ];
+
+  static const _suitedBombs = [
+    Bomb.diamonds510k,
+    Bomb.clubs510k,
+    Bomb.hearts510k,
+    Bomb.spades510k,
+  ];
+  static const _ordBombs = [
+    Bomb.four,
+    Bomb.five,
+    Bomb.six,
+    Bomb.seven,
+    Bomb.eight,
+  ];
+
+  RuleProfile(this.rules);
+
+  bool suited510kAllowed(Suit s) =>
+      !rules.disabledBombs.contains(_suitedBombs[s.index]);
+
+  late final bool any510kAllowed =
+      mixed510kAllowed || Suit.values.any(suited510kAllowed);
+
+  bool hasOrdinaryBombUpTo(int count) {
+    if (count < 4) return false;
+    final hi = math.min(8, count);
+    for (var k = 4; k <= hi; k++) {
+      if (!rules.disabledBombs.contains(_ordBombs[k - 4])) return true;
+    }
+    return false;
+  }
+
+  int maxOrdinaryBonus(int count) {
+    if (count < 6 || !rules.bonusEnabled) return 0;
+    var best = 0;
+    final hi = math.min(8, count);
+    for (var k = 6; k <= hi; k++) {
+      best = math.max(best, rules.bonus(_ordBombs[k - 4]));
+    }
+    return best;
+  }
+
+  int activeStrength(Bomb? bomb) =>
+      bomb == null ? -1 : activeBombs.indexOf(bomb);
+
+  int higherEnabledBombs(Bomb? bomb) {
+    if (bomb == null) return activeBombs.length;
+    final idx = activeBombs.indexOf(bomb);
+    return idx < 0 ? activeBombs.length : activeBombs.length - 1 - idx;
+  }
+
+  late final bool allSuitedAllowed = Suit.values.every(suited510kAllowed);
+
+  /// Maximum disjoint legal 510Ks after a candidate move. Counts may also
+  /// exclude complete ranks held back for ordinary bombs.
+  int countEnabled510kSets(
+    List<PlayingCard> hand,
+    List<int> counts, [
+    List<PlayingCard> used = const [],
+  ]) {
+    final limit = math.min(
+      counts[Rank.five.index],
+      math.min(counts[Rank.ten.index], counts[Rank.king.index]),
+    );
+    if (limit == 0 || !any510kAllowed) return 0;
+    if (mixed510kAllowed && allSuitedAllowed) return limit;
+    if (mixed510kAllowed) {
+      // Each set needs at least one card outside each banned suit.
+      // Rank capacities and these per-suit bounds suffice: distribute each
+      // banned suit across two slots per set, pairing distinct ranks.
+      final bySuit = List.filled(4, 0);
+      var total = 0;
+      for (final card in hand) {
+        if (card.points == 0 || used.contains(card)) continue;
+        bySuit[card.suit!.index]++;
+        total++;
+      }
+      var result = limit;
+      for (final suit in Suit.values) {
+        if (!suited510kAllowed(suit)) {
+          result = math.min(result, total - bySuit[suit.index]);
+        }
+      }
+      return result;
+    }
+    var pure = 0;
+    for (final suit in Suit.values) {
+      if (!suited510kAllowed(suit)) continue;
+      var f = 0, t = 0, k = 0;
+      for (final card in hand) {
+        if (card.suit != suit || card.points == 0 || used.contains(card)) {
+          continue;
+        }
+        if (card.rank == Rank.five) {
+          f++;
+        } else if (card.rank == Rank.ten) {
+          t++;
+        } else {
+          k++;
+        }
+      }
+      pure += math.min(f, math.min(t, k));
+    }
+    return pure;
+  }
+
+  int jokerSets(List<int> counts) {
+    final n = math.min(
+      counts[Rank.bigJoker.index],
+      counts[Rank.smallJoker.index],
+    );
+    return n == 2 && fourJokersAllowed
+        ? 2
+        : jokerBombAllowed
+        ? n
+        : 0;
+  }
+
+  bool hasSpareBomb(List<PlayingCard> hand, List<int> counts) {
+    final groups =
+        counts.where(hasOrdinaryBombUpTo).length +
+        (jokerSets(counts) > 0 ? 1 : 0);
+    if (groups > 1) return true;
+    return groups +
+            countEnabled510kSets(hand, [
+              for (final n in counts) hasOrdinaryBombUpTo(n) ? 0 : n,
+            ]) >
+        1;
+  }
+}
+
+/// Exact terminal game net margin (us - them) if the acting seat plays [all]
+/// and immediately ends the game (requires partner already finished!).
+int terminalMarginIfFinishNow(
+  GameView v,
+  List<PlayingCard> all,
+  int enemyUnplayedPoints,
+) {
+  final seat = v.seats.indexOf(v.player);
+  final us = Team.values[seat % 2], them = Team.values[1 - seat % 2];
+  final mate = v.seats[seat ^ 2];
+  final matePlace = v.finishOrder.indexOf(mate) + 1;
+  final myPlace = v.finishOrder.length + 1;
+  final finishGain = ScoreBook.finishRewards[(matePlace, myPlace)]!;
+  final play = Play.legal(all, v.rules)!;
+  final cardPts = all.fold<int>(0, (a, c) => a + c.points);
+  final bonus = v.rules.bonus(play.bomb);
+  final enemyLeft = v.rules.countLeftovers ? enemyUnplayedPoints : 0;
+  return (v.scores[us]!.totalScore - v.scores[them]!.totalScore) +
+      v.pendingScore +
+      cardPts +
+      bonus +
+      finishGain -
+      enemyLeft;
+}
+
+/// Order spare 5/10/K suits ahead of enabled suited-510K cards so bitmask
+/// selection (`options & -options`) never destroys an active suited 510K.
+List<PlayingCard> preserveSuitedOrder(
+  List<PlayingCard> hand, [
+  RuleConfig? rules,
+]) {
   final sets = [
     for (final suit in Suit.values)
-      hand
-              .where((c) => c.suit == suit && c.points > 0)
-              .map((c) => c.rank)
-              .toSet()
-              .length ==
-          3,
+      (rules == null ||
+              !rules.disabledBombs.contains(
+                RuleProfile._suitedBombs[suit.index],
+              )) &&
+          hand
+                  .where((c) => c.suit == suit && c.points > 0)
+                  .map((c) => c.rank)
+                  .toSet()
+                  .length ==
+              3,
   ];
   bool reserved(PlayingCard c) => c.points > 0 && sets[c.suit!.index];
   return [...hand.where((c) => !reserved(c)), ...hand.where(reserved)];
 }
 
 class HandPlan {
+  final RuleProfile? _rp;
+  final bool _allow510k;
+  late final List<int> _normalTurns = _buildUniformTable(false);
+  late final List<int> _jokerTurns = _buildUniformTable(true);
   final _memo = <int, int>{};
   static const _limit = 1600;
-  int turns(List<int> n) {
+
+  HandPlan([RuleConfig? rules, bool? hasEnabled510k])
+    : _rp = rules == null ? null : RuleProfile(rules),
+      _allow510k =
+          hasEnabled510k ??
+          (rules == null ? true : RuleProfile(rules).any510kAllowed);
+
+  List<int> _buildUniformTable(bool isJoker) {
+    final rp = _rp;
+    final maxC = isJoker ? 4 : 8;
+    if (rp == null) {
+      return [0, for (var c = 1; c <= maxC; c++) 1];
+    }
+    final allowed = <int>[
+      1,
+      if (rp.pairAllowed) 2,
+      if (!isJoker && rp.tripleAllowed) 3,
+      if (!isJoker && !rp.rules.disabledBombs.contains(Bomb.four)) 4,
+      if (!isJoker && !rp.rules.disabledBombs.contains(Bomb.five)) 5,
+      if (!isJoker && !rp.rules.disabledBombs.contains(Bomb.six)) 6,
+      if (!isJoker && !rp.rules.disabledBombs.contains(Bomb.seven)) 7,
+      if (!isJoker && !rp.rules.disabledBombs.contains(Bomb.eight)) 8,
+    ];
+    final dp = List<int>.filled(maxC + 1, 99);
+    dp[0] = 0;
+    for (var c = 1; c <= maxC; c++) {
+      for (final s in allowed) {
+        if (s <= c && dp[c - s] + 1 < dp[c]) dp[c] = dp[c - s] + 1;
+      }
+    }
+    return dp;
+  }
+
+  int turns(List<int> n, [int setsLeft = 8]) {
     var key = 0, groups = 0, first = -1;
     for (var i = 0; i < n.length; i++) {
       key = key * 9 + n[i];
@@ -102,31 +338,64 @@ class HandPlan {
         if (first < 0) first = i;
       }
     }
-    if (groups <= 1) return groups;
+    if (groups == 0) return 0;
+    final rp = _rp;
+    if (groups == 1) {
+      final c = n[first];
+      return first >= Rank.smallJoker.index ? _jokerTurns[c] : _normalTurns[c];
+    }
+    setsLeft = math.min(setsLeft, math.min(n[2], math.min(n[7], n[10])));
+    key = key * 9 + setsLeft;
     final cached = _memo[key];
     if (cached != null) return cached;
     if (_memo.length >= _limit) return groups;
     final count = n[first];
+    final costAll = first >= Rank.smallJoker.index
+        ? _jokerTurns[count]
+        : _normalTurns[count];
     n[first] = 0;
-    var best = 1 + turns(n);
+    var best = costAll + turns(n, setsLeft);
     n[first] = count;
-    if (first == Rank.five.index &&
+
+    if (_allow510k &&
+        setsLeft > 0 &&
+        first == Rank.five.index &&
         n[Rank.ten.index] > 0 &&
         n[Rank.king.index] > 0) {
       n[first]--;
       n[Rank.ten.index]--;
       n[Rank.king.index]--;
-      best = math.min(best, 1 + turns(n));
+      best = math.min(best, 1 + turns(n, setsLeft - 1));
       n[first]++;
       n[Rank.ten.index]++;
       n[Rank.king.index]++;
     }
-    if (first == Rank.smallJoker.index && n.last == count) best = 1;
+    if (first == Rank.smallJoker.index && n.last > 0) {
+      if ((rp == null || rp.fourJokersAllowed) && count == 2 && n.last == 2) {
+        best = 1;
+      } else if (rp == null || rp.jokerBombAllowed) {
+        n[first]--;
+        n[n.length - 1]--;
+        best = math.min(best, 1 + turns(n, setsLeft));
+        n[first]++;
+        n[n.length - 1]++;
+      }
+    }
     for (var size = 2; size <= 3 && size <= count; size++) {
+      final allowLen2 = rp == null
+          ? true
+          : (size == 2 ? rp.twoPairsAllowed : rp.twoTriplesAllowed);
+      final allowLen3 = rp == null
+          ? true
+          : (size == 2 ? rp.threePairsAllowed : rp.threeTriplesAllowed);
+      if (!allowLen2 && !allowLen3) continue;
       var stop = first;
       while (stop <= Rank.ace.index && stop < first + 3 && n[stop] >= size) {
         n[stop++] -= size;
-        if (stop - first >= 2) best = math.min(best, 1 + turns(n));
+        final span = stop - first;
+        if ((span == 2 && allowLen2) || (span == 3 && allowLen3)) {
+          best = math.min(best, 1 + turns(n, setsLeft));
+        }
       }
       for (var i = first; i < stop; i++) {
         n[i] += size;
@@ -163,6 +432,7 @@ bool isTopPublic(Play p, List<int> unknown, RuleConfig rules) {
 
 class BitPool {
   final RuleConfig rules;
+  final RuleProfile rp;
   final List<PlayingCard> cards;
   final bits = List<int>.filled(108, 0);
   final cache = <int, BitHand>{};
@@ -197,14 +467,15 @@ class BitPool {
       group.length,
       group.fold(0, (a, c) => a + c.points),
       rules.bonus(play.bomb),
-      play.bomb == null ? -1 : rules.bombOrder.indexOf(play.bomb!),
+      rp.activeStrength(play.bomb),
       rank,
       sets,
     );
   }
 
   BitPool(List<PlayingCard> rawCards, this.rules)
-    : cards = preserveSuitedOrder(rawCards) {
+    : rp = RuleProfile(rules),
+      cards = preserveSuitedOrder(rawCards, rules) {
     for (var i = 0; i < cards.length; i++) {
       bits[cards[i].id] = 1 << i;
       byRank[cards[i].rank.index] |= 1 << i;
@@ -282,7 +553,9 @@ class HandStrength {
   HandStrength(this.x, this.top, this.loads, this.turns);
 
   factory HandStrength.of(BitHand h) {
-    final n = h.counts, rules = h.pool.rules;
+    final n = h.counts, rules = h.pool.rules, rp = h.pool.rp;
+    final customDisabled =
+        rules.disabledBombs.isNotEmpty || rules.disabledPlays.isNotEmpty;
     var weak = 0,
         mid = 0,
         hi = 0,
@@ -303,37 +576,52 @@ class HandStrength {
       if (k == 0) continue;
       groups++;
       if (i == 2 || i == 7 || i == 10) pts += k * (i == 2 ? 1 : 2);
-      if (k >= 4) {
+      if (k >= 4 && rp.hasOrdinaryBombUpTo(k)) {
         loads++;
         if (k == 4) {
           four++;
         } else if (k == 5) {
           five++;
         } else {
-          bonus += rules.bonus([Bomb.six, Bomb.seven, Bomb.eight][k - 6]);
+          bonus += rp.maxOrdinaryBonus(k);
         }
       } else {
-        if (k == 1) {
+        if (k == 1 || (!rp.anyPairCombo && !rp.anyTripleCombo)) {
           if (i < 6) {
-            weak++;
+            weak += k;
           } else if (i < 11) {
-            mid++;
+            mid += k;
           } else {
-            hi++;
+            hi += k;
           }
         }
-        if (k == 2) pair++;
-        if (k == 3) trip++;
+        if (k == 2 && rp.pairAllowed) pair++;
+        if (k == 3 && rp.tripleAllowed) trip++;
         if (i >= 13) jokers += k;
         if (i == 12) twos = k;
         if (i == 11) aces = k;
-        if (i >= 1 && i <= 11 && n[i - 1] >= 2 && n[i - 1] < 4 && k >= 2) run++;
+        if ((rp.twoPairsAllowed || rp.threePairsAllowed) &&
+            i >= 1 &&
+            i <= 11 &&
+            n[i - 1] >= 2 &&
+            (!rp.hasOrdinaryBombUpTo(n[i - 1])) &&
+            k >= 2) {
+          run++;
+        }
       }
     }
-    final j = math.min(n[13], n[14]);
-    if (j == 2) bonus += rules.fourJokersBonus;
-    int loose(int i) => n[i] >= 4 ? 0 : n[i];
-    final sets = math.min(loose(2), math.min(loose(7), loose(10)));
+    final rawJ = math.min(n[13], n[14]);
+    final j = (rawJ == 2 && rp.fourJokersAllowed)
+        ? 2
+        : (rawJ > 0 && rp.jokerBombAllowed ? rawJ : 0);
+    if (rawJ == 2 && rp.fourJokersAllowed) {
+      bonus += rules.bonus(Bomb.fourJokers);
+    }
+    final legalSets = rp.countEnabled510kSets(h.cards, n);
+    final sets =
+        legalSets == 0 || [2, 7, 10].any((i) => rp.hasOrdinaryBombUpTo(n[i]))
+        ? 0
+        : legalSets;
     var pure = 0;
     if (sets > 0 &&
         h.moves.any(
@@ -348,12 +636,14 @@ class HandStrength {
     loads += (j > 0 ? 1 : 0) + sets;
     final b = h.topBomb;
     final strength = b == null ? -1 : b.strength * 16 + b.rank;
-    final turns = h.out == null
-        ? math.max(
+    final turns = h.out != null
+        ? 1
+        : customDisabled
+        ? HandPlan(rules).turns(List<int>.of(n), legalSets)
+        : math.max(
             h.count == 0 ? 0 : 2,
             groups - (run + 1) ~/ 2 - 2 * sets - (j > 0 ? 1 : 0),
-          )
-        : 1;
+          );
     return HandStrength(
       [
         weak + 0.0,
@@ -402,7 +692,7 @@ class BitHand {
     return c;
   }();
 
-  late final Play? out = Play.recognize(cards);
+  late final Play? out = Play.legal(cards, pool.rules);
   late final List<BitMove> moves = _buildMoves();
   late final BitMove? topBomb = () {
     BitMove? best;
@@ -440,6 +730,7 @@ class BitHand {
 
   List<BitMove> _buildMoves() {
     final c = counts;
+    final rp = pool.rp;
     final a = <BitMove>[];
     for (final t in pool._templates) {
       final b = t.bind(mask, pool.byRank);
@@ -450,26 +741,40 @@ class BitHand {
       if (p.rank != null) {
         for (var i = p.rank!.index; i < p.rank!.index + p.groups; i++) {
           if (c[i] > used) {
-            split += c[i] >= 6
-                ? 170
-                : c[i] >= 4
-                ? 72
-                : c[i] == 3
-                ? 12
-                : 6;
+            if (c[i] >= 4 && rp.hasOrdinaryBombUpTo(c[i])) {
+              final ordBonus = rp.maxOrdinaryBonus(c[i]);
+              split += c[i] >= 6 ? (ordBonus > 0 ? 170 : 88) : 72;
+            } else if (c[i] >= 3 && rp.anyTripleCombo) {
+              split += 12;
+            } else if (c[i] >= 2 && rp.anyPairCombo) {
+              split += 6;
+            }
           }
         }
       } else if (p.bomb == Bomb.joker) {
-        if (c[13] == 2 && c[14] == 2) split += 300;
+        if (rp.fourJokersAllowed && c[13] == 2 && c[14] == 2) {
+          split += pool.rules.bonus(Bomb.fourJokers) > 0 ? 300 : 95;
+        }
       } else if (p.bomb != Bomb.fourJokers) {
         for (final i in [2, 7, 10]) {
-          if (c[i] >= 4) split += c[i] >= 6 ? 180 : 50;
+          if (c[i] >= 4 && rp.hasOrdinaryBombUpTo(c[i])) {
+            split += (c[i] >= 6 && rp.maxOrdinaryBonus(c[i]) > 0) ? 180 : 50;
+          }
         }
       }
       if (p.rank != null && p.rank!.isJoker && math.min(c[13], c[14]) > 0) {
-        split += c[13] + c[14] == 4 ? 300 : 32;
+        if (c[13] + c[14] == 4 && rp.fourJokersAllowed) {
+          split += pool.rules.bonus(Bomb.fourJokers) > 0 ? 300 : 95;
+        } else if (rp.jokerBombAllowed) {
+          split += 32;
+        }
       }
-      if (p.bomb == null && points > 0 && c[2] * c[7] * c[10] > 0) split += 13;
+      if (rp.any510kAllowed &&
+          p.bomb == null &&
+          points > 0 &&
+          c[2] * c[7] * c[10] > 0) {
+        split += 13;
+      }
       final move = BitMove(
         p,
         t.size,
@@ -552,6 +857,13 @@ class SimPos {
               ? (1, h[id ^ 1].mask == 0 || h[id ^ 3].mask == 0 ? 3 : 2)
               : (2, 3);
           margin += sign(id) * ScoreBook.finishRewards[key]!;
+          if (rules.countLeftovers) {
+            for (final seat in [id ^ 1, id ^ 3]) {
+              for (final card in h[seat].cards) {
+                margin += sign(seat) * card.points;
+              }
+            }
+          }
           done = true;
         }
         if (first < 0) first = id;
@@ -571,7 +883,8 @@ class SimPos {
 
   BitMove? byCards(List<PlayingCard>? cards) {
     if (cards == null) return null;
-    final p = Play.recognize(cards)!;
+    final p = Play.legal(cards, rules);
+    if (p == null) throw const RuleViolation(Violation.invalidPlay);
     final hand = h[turn];
     final rank = p.rank == null
         ? 0
@@ -584,10 +897,33 @@ class SimPos {
       hand.pool.maskOf(cards),
       cards.fold<int>(0, (n, c) => n + c.points),
       rules.bonus(p.bomb),
-      p.bomb == null ? -1 : rules.bombOrder.indexOf(p.bomb!),
+      hand.pool.rp.activeStrength(p.bomb),
       rank,
       0,
     );
+  }
+
+  /// Exact net margin from the acting seat's perspective if [outMove] ends the
+  /// entire game right now (`partner.count == 0`).
+  int _actorEndMargin(BitMove outMove) {
+    final id = turn;
+    final key = first == (id ^ 2)
+        ? (1, h[id ^ 1].mask == 0 || h[id ^ 3].mask == 0 ? 3 : 2)
+        : (2, 3);
+    var delta =
+        sign(id) * margin +
+        pot +
+        outMove.points +
+        outMove.bonus +
+        ScoreBook.finishRewards[key]!;
+    if (rules.countLeftovers) {
+      for (final opp in [id ^ 1, id ^ 3]) {
+        for (final c in h[opp].cards) {
+          delta -= c.points;
+        }
+      }
+    }
+    return delta;
   }
 
   bool canFinish(BitHand who, Play? last) =>
@@ -604,7 +940,19 @@ class SimPos {
     final foe = h[(turn + rules.direction.step) & 3],
         other = h[(turn - rules.direction.step) & 3];
     final friend = owner == (turn ^ 2);
-    if (canFinish(hand, last)) return hand.moves.first;
+    final keepLeftovers = rules.countLeftovers;
+    if (canFinish(hand, last)) {
+      final outMove = hand.moves.first;
+      // Avoid suicidal game-ending runout when leftover points cause a loss
+      // and alternative non-finishing moves or passes exist!
+      final avoidSuicide =
+          keepLeftovers &&
+          partner.count == 0 &&
+          (!lead || hand.moves.length > 1) &&
+          (hand.topBomb != null || hand.count >= 2) &&
+          _actorEndMargin(outMove) < 0;
+      if (!avoidSuicide) return outMove;
+    }
     if (!lead && !hand.can(last)) return null;
 
     if (style == 6 || style == 7) {
@@ -623,6 +971,13 @@ class SimPos {
       BitMove? choice;
       for (final m in hand.moves) {
         if (!m.beats(last, rules)) continue;
+        if (keepLeftovers &&
+            partner.count == 0 &&
+            m.mask == hand.mask &&
+            (!lead || hand.moves.length > 1) &&
+            _actorEndMargin(m) < 0) {
+          continue;
+        }
         if (cheap &&
             !lead &&
             count >= 8 &&
@@ -644,7 +999,10 @@ class SimPos {
         var val = 19.5 + m.size * 6.2 - m.split * (cautious ? 1.15 : 0.95);
         if (near) val += (m.bomb || m.rank >= 11) ? 62 : 20;
         if (!m.bomb) {
-          val -= m.points * (m.rank >= 11 ? 0.45 : 1.55);
+          final ptRisk = keepLeftovers
+              ? (m.rank >= 11 ? 0.85 : 2.45)
+              : (m.rank >= 11 ? 0.45 : 1.55);
+          val -= m.points * ptRisk;
           val +=
               m.rank *
               (lead ? -1.5 : (pot >= 15 || enemyMin <= 3 ? 1.2 : -0.75));
@@ -672,7 +1030,7 @@ class SimPos {
           choice = m;
         }
       }
-      return choice;
+      return choice ?? (lead ? hand.moves.first : null);
     }
 
     final informed = style >= 3;
@@ -699,15 +1057,25 @@ class SimPos {
     BitMove? choice;
     for (final m in hand.moves) {
       if (!m.beats(last, rules)) continue;
+      if (keepLeftovers &&
+          partner.count == 0 &&
+          m.mask == hand.mask &&
+          (!lead || hand.moves.length > 1) &&
+          _actorEndMargin(m) < 0) {
+        continue;
+      }
       final p = m.play, rank = m.rank, n = m.size, points = m.points;
       var val = 19 + n * 6.0;
       if (light) {
-        val -= rank + points * .65;
+        val -= rank + points * (keepLeftovers ? 1.35 : .65);
         if (m.bomb) val += m.bonus - 55 + pot * 2 + (count <= 6 ? 34 : 0);
       } else {
         val -= m.split * (high ? 0.65 : 1.0);
         if (!m.bomb) {
-          val -= points * (rank >= 11 ? 0.4 : 1.55);
+          final ptRisk = keepLeftovers
+              ? (rank >= 11 ? 0.85 : 2.45)
+              : (rank >= 11 ? 0.4 : 1.55);
+          val -= points * ptRisk;
           val += rank * (lead ? -1.45 : (pot >= 10 || high ? 1.2 : -.85));
           if (count >= 10 && cheap && rank >= 11) val -= 7 * (rank - 10);
           if (lead && high && n == 1) val += 10;
@@ -734,14 +1102,19 @@ class SimPos {
           final near =
               count - n <= 8 && hand.pool.get(hand.mask ^ m.mask).out != null;
           if (own) {
-            val += points * 2.3 + pot * .85 + (near ? 150 : 9);
+            // Under countLeftovers, cashing our own points vs holding them is
+            // point-neutral, whereas capturing table pot is a 2x swing!
+            val +=
+                points * (keepLeftovers ? 1.35 : 2.3) +
+                pot * (keepLeftovers ? 1.15 : .85) +
+                (near ? 150 : 9);
             if (m.bomb && cheap && count >= 10 && !danger) val -= 20;
           } else {
             if (near) val += m.bomb ? 25 : 13;
             if (m.bomb &&
                 points >= 25 &&
                 partner.topBomb?.beats(p, rules) != true) {
-              val -= 35;
+              val -= keepLeftovers ? 48 : 35;
             }
             if (!m.bomb && !foe.natural(p) && !other.natural(p)) {
               val += n * 1.1 + points * .55;
@@ -759,7 +1132,7 @@ class SimPos {
         choice = m;
       }
     }
-    return choice;
+    return choice ?? (lead ? hand.moves.first : null);
   }
 }
 
@@ -771,7 +1144,14 @@ void quiesce(SimPos s) {
   while (!s.done && s.table == null && guard++ < 6) {
     final me = s.h[s.turn];
     if (me.out != null) {
-      s.step(me.moves.first);
+      final outMove = me.moves.first;
+      if (s.rules.countLeftovers &&
+          s.h[s.turn ^ 2].count == 0 &&
+          me.moves.length > 1 &&
+          s._actorEndMargin(outMove) < 0) {
+        break;
+      }
+      s.step(outMove);
       continue;
     }
     final e1 = s.h[s.turn ^ 1], e2 = s.h[s.turn ^ 3];
@@ -852,10 +1232,16 @@ double equityFuture(SimPos s) {
   // reward handing lead to the faster / stronger-combo teammate.
   if (c.turns == 1 || d.turns == 1) value -= 6.5;
   if (a.turns < b.turns && b.turns > 0) value += 3.0;
+  if (s.rules.countLeftovers) {
+    // x[15] is unplayed point cards in 10-point units. Baseline weights were
+    // trained under leftover-discard rules; restore full leftover ownership equity!
+    final netPts10 = a.x[15] + b.x[15] - c.x[15] - d.x[15];
+    value += netPts10 * (late ? 5.2 : 2.4);
+  }
   return value * s.sign(s.turn);
 }
 
-class _SearchAbort implements Exception {}
+class SearchBudgetExceeded implements Exception {}
 
 class ExactEndgameSolver {
   int remaining;
@@ -864,7 +1250,7 @@ class ExactEndgameSolver {
 
   int exact(SimPos s, int alpha, int beta) {
     if (s.done) return s.margin;
-    if (--remaining < 0) throw _SearchAbort();
+    if (--remaining < 0) throw SearchBudgetExceeded();
     final p = s.table;
     final key = (
       s.h[0].mask,
@@ -973,7 +1359,7 @@ class TeamPlan {
         if (v.freeLead) return;
       } else {
         final cards = v.ownHand.where((c) => ids.contains(c.id)).toList();
-        final p = Play.recognize(cards);
+        final p = Play.legal(cards, v.rules);
         if (cards.length != ids.length ||
             p == null ||
             (!v.freeLead && !p.beats(v.table.last.play, v.rules))) {
@@ -1044,7 +1430,7 @@ class _TacticalTree {
       // 2nd-trick tactical lookahead: evaluate top representative leads!
       return _evalNextLead(q, depth, alpha, beta, tricksLeft - 1);
     }
-    if (--remaining < 0) throw _SearchAbort();
+    if (--remaining < 0) throw SearchBudgetExceeded();
 
     final us = s.sign(s.turn) > 0;
     final me = s.h[s.turn], last = s.table!;
@@ -1152,7 +1538,7 @@ class _TacticalTree {
     double beta,
     int tricksLeft,
   ) {
-    if (--remaining < 0) throw _SearchAbort();
+    if (--remaining < 0) throw SearchBudgetExceeded();
     final isPartnerTurn = s.turn == (lead ^ 2);
     if (!partnerIsOmni && isPartnerTurn) {
       final m = s.policy(6);
@@ -1349,8 +1735,9 @@ List<int>? omniMove(
   }
 
   final hand = v.ownHand, rules = v.rules;
+  final rp = RuleProfile(rules);
   final last = v.table.lastOrNull;
-  final orderedHand = preserveSuitedOrder(hand);
+  final orderedHand = preserveSuitedOrder(hand, rules);
   final options = legalShapes(orderedHand, rules, last?.play);
   if (options.isEmpty) return null;
   List<int> ids(List<PlayingCard> cards) => [for (final c in cards) c.id];
@@ -1358,15 +1745,48 @@ List<int>? omniMove(
   final left = hands.fold<int>(0, (n, h) => n + h.length);
   final exactWindow = left <= 18;
   final all = options.values.first;
-  if (all.length == hand.length && !exactWindow) return ids(all);
+  final teammateLeads = last?.player == v.seats[seat ^ 2];
+  final goingOut = all.length == hand.length;
+  final enemyLeftoverPts =
+      hands[seat ^ 1].fold<int>(0, (a, c) => a + c.points) +
+      hands[seat ^ 3].fold<int>(0, (a, c) => a + c.points);
+  final finishLoses =
+      goingOut &&
+      mateCards.isEmpty &&
+      terminalMarginIfFinishNow(v, all, enemyLeftoverPts) < 0;
+  if (goingOut && !exactWindow) {
+    if (!finishLoses || (options.length <= 1 && v.freeLead)) {
+      return ids(all);
+    }
+  }
+
+  // Only the opponent between us and partner still gets a reply. Raising
+  // would reopen the trick for the opponent who already passed.
+  final nextOpp = hands[(seat + rules.direction.step) % 4];
+  final firstOut = Play.legal(nextOpp, rules);
+  final mateOut = Play.legal(mateCards, rules);
+  if (teammateLeads &&
+      !goingOut &&
+      mateOut != null &&
+      legalShapes(nextOpp, rules, last!.play).isEmpty) {
+    teamPlan?.store(v, const {});
+    return null;
+  }
 
   // 1) Exact team alpha-beta solver for all endgames up to 18 total cards!
   if (exactWindow) {
     final rootPos = SimPos(v, hands);
     final solver = ExactEndgameSolver(left <= 14 ? 10000 : 18000);
+    // Keep the lead with partner on equal minimax scores. A strictly
+    // better result still beats passing, as does a tied immediate exit.
+    final passFirst =
+        teammateLeads &&
+        !goingOut &&
+        !(firstOut?.beats(last!.play, rules) ?? false);
     final entries = <List<PlayingCard>?>[
+      if (passFirst) null,
       ...options.values,
-      if (!v.freeLead) null,
+      if (!v.freeLead && !passFirst) null,
     ];
     var bestExact = -_inf;
     List<PlayingCard>? exactChoice;
@@ -1384,32 +1804,28 @@ List<int>? omniMove(
       }
       teamPlan?.store(v, const {});
       return exactChoice == null ? null : ids(exactChoice);
-    } on _SearchAbort {
+    } on SearchBudgetExceeded {
       // Incomplete exact search falls through cleanly to full tactical evaluation.
     }
   }
 
   String at(int offset) => v.seats[(seat + rules.direction.step * offset) % 4];
   final mate = at(2);
-  final teammateLeads = last?.player == mate;
   final enemies = [
     for (final i in [1, 3])
       if (v.remaining[at(i)]! > 0) v.remaining[at(i)]!,
   ];
   final danger = enemies.reduce(math.min);
   final pot = v.pendingScore;
-  final nextOpp = hands[(seat + rules.direction.step) % 4];
   final farOpp = hands[(seat - rules.direction.step) % 4];
   final rivals = [
     for (final cards in [nextOpp, farOpp])
       legalShapes(cards, rules).keys.toList(),
   ];
-  final firstOut = Play.recognize(nextOpp);
-  final otherOut = Play.recognize(farOpp);
+  final otherOut = Play.legal(farOpp, rules);
   bool beats(Play? reply, Play p) => reply != null && reply.beats(p, rules);
   bool canReply(int i, Play p) => rivals[i].any((x) => x.beats(p, rules));
 
-  final mateOut = mateCards.isEmpty ? null : Play.recognize(mateCards);
   final canYield =
       mateOut != null &&
       last != null &&
@@ -1429,26 +1845,38 @@ List<int>? omniMove(
     unknown[c.rank.index]--;
   }
   final counts = rankCounts(hand);
-  final plan = HandPlan();
-  final leads = plan.turns(counts);
+  final sets = rp.countEnabled510kSets(hand, counts);
+  final plan = HandPlan(rules);
+  final leads = plan.turns(counts, sets);
   final closing = leads <= 3;
   final contested = pot >= 15 || danger <= 3;
   final threat =
       last != null &&
-      (beats(firstOut, last.play) || beats(otherOut, last.play));
+      (beats(firstOut, last.play) ||
+          (!teammateLeads && beats(otherOut, last.play)));
 
   final mateReplies = mateCards.isEmpty
       ? const <Play>[]
       : legalShapes(mateCards, rules).keys.toList();
   final cover = mateReplies.where((p) => p.bomb != null).toList();
+  final mateCounts = rankCounts(mateCards);
+  final matePlan = HandPlan(rules);
   final mateFinish =
-      mateCards.isNotEmpty && plan.turns(rankCounts(mateCards)) <= 2;
+      mateCards.isNotEmpty &&
+      matePlan.turns(
+            mateCounts,
+            rp.countEnabled510kSets(mateCards, mateCounts),
+          ) <=
+          2;
 
   bool safe(Play p) => !canReply(0, p) && !canReply(1, p);
 
   // Do NOT waste tempo or disrupt partner's exit route when teammate leads
   // unless an opponent threatens an immediate finish or we are closing out!
-  if (teammateLeads && !threat && !closing) {
+  if (teammateLeads &&
+      (!goingOut || finishLoses) &&
+      !threat &&
+      (!closing || !canReply(0, last!.play))) {
     teamPlan?.store(v, const {});
     return null;
   }
@@ -1456,29 +1884,24 @@ List<int>? omniMove(
   final earlyLowPot = played.length < 36 && pot < 10 && !threat;
   final conserve = !closing && danger > 4 && !threat && !mateFinish;
   final cheapTrick = conserve && pot < 10;
-  final bigJokers = Rank.bigJoker.index, smallJokers = Rank.smallJoker.index;
-  int sets510k(List<int> n) => math.min(
-    n[Rank.five.index],
-    math.min(n[Rank.ten.index], n[Rank.king.index]),
-  );
-  final sets = sets510k(counts);
-  final jokerBombs = math.min(counts[bigJokers], counts[smallJokers]);
-  final hasSpare =
-      counts.where((n) => n >= 4).length +
-          (jokerBombs > 0 ? 1 : 0) +
-          (sets == 0 ? 0 : sets510k([for (final n in counts) n >= 4 ? 0 : n])) >
-      1;
+  final jokerBombs = rp.jokerSets(counts);
+  final hasSpare = rp.hasSpareBomb(hand, counts);
   final lowLead =
       cheapTrick &&
       v.freeLead &&
-      Rank.values
-          .take(Rank.king.index)
-          .any(
-            (r) =>
-                counts[r.index] > 0 &&
-                counts[r.index] < 4 &&
-                (sets == 0 || r != Rank.five && r != Rank.ten),
-          );
+      options.keys.any((q) {
+        if (q.bomb != null || q.rank == null) return false;
+        final qRank = q.pattern == Pattern.pair
+            ? rules.pairOrder.indexOf(q.rank!)
+            : q.rank!.index;
+        if (qRank >= 10) return false;
+        final c = counts[q.rank!.index];
+        if (c >= 4 && rp.hasOrdinaryBombUpTo(c)) return false;
+        if (sets > 0 && (q.rank == Rank.five || q.rank == Rank.ten)) {
+          return false;
+        }
+        return true;
+      });
   final mateCanTake =
       last != null &&
       !teammateLeads &&
@@ -1519,10 +1942,14 @@ List<int>? omniMove(
     for (final c in cards) {
       rest[c.rank.index]--;
     }
-    final turns = plan.turns(rest);
+    final remainingSets = cost == 0 || sets == 0
+        ? sets
+        : rp.countEnabled510kSets(hand, rest, cards);
+    final turns = plan.turns(rest, remainingSets);
     final top = isTopPublic(p, unknown, rules);
     final trump = bomb != null;
-    final strength = rules.bombOrder.indexOf(bomb ?? Bomb.four);
+    final strength = math.max(0, rp.activeStrength(bomb));
+    final higherBombs = rp.higherEnabledBombs(bomb);
     final feed = mateOut != null && mateOut.beats(p, rules);
     // Unstoppable bridge feed: even if nextOpp replies, every legal reply of
     // nextOpp is STILL beaten by mateOut!
@@ -1557,36 +1984,39 @@ List<int>? omniMove(
     var broken = false;
     for (var r = 0; r < rest.length; r++) {
       if (rest[r] == 0 || rest[r] == counts[r]) continue;
-      if (counts[r] >= 4) {
+      if (counts[r] >= 4 && rp.hasOrdinaryBombUpTo(counts[r])) {
         broken = true;
         score -= 65;
         if (counts[r] >= 6) {
-          score -= rules.bonus(
-            [Bomb.six, Bomb.seven, Bomb.eight][counts[r] - 6],
-          );
+          score -= rp.maxOrdinaryBonus(counts[r]);
         }
-      } else {
-        score -= counts[r] == 3 ? 12 : 7;
+      } else if (counts[r] >= 3 && rp.anyTripleCombo) {
+        score -= 12;
+      } else if (counts[r] >= 2 && rp.anyPairCombo) {
+        score -= 7;
       }
     }
-    if (counts[Rank.smallJoker.index] == 2 &&
+    if (rp.fourJokersAllowed &&
+        counts[Rank.smallJoker.index] == 2 &&
         counts[Rank.bigJoker.index] == 2 &&
         bomb != Bomb.fourJokers &&
         (rest[Rank.smallJoker.index] < 2 || rest[Rank.bigJoker.index] < 2)) {
-      score -= rules.fourJokersBonus + 75;
+      score -= rules.bonus(Bomb.fourJokers) + 75;
     }
     final spentJokers =
         bomb != Bomb.joker &&
         bomb != Bomb.fourJokers &&
-        math.min(rest[bigJokers], rest[smallJokers]) < jokerBombs;
+        rp.jokerSets(rest) < jokerBombs;
     final spentSet =
-        cost > 0 && sets510k(rest) < sets && !(trump && p.rank == null);
+        cost > 0 && remainingSets < sets && !(trump && p.rank == null);
 
     final mateSafe =
         teammateLeads &&
         (last!.play.bomb != null || isTopPublic(last.play, unknown, rules));
     if (teammateLeads) {
-      if (mateSafe || (!near && !threat) || (hand.length > 8 && !threat)) {
+      if (!threat &&
+          (!goingOut || finishLoses) &&
+          (mateSafe || !near || hand.length > 8)) {
         continue;
       }
     }
@@ -1596,10 +2026,18 @@ List<int>? omniMove(
     }
     if (near) score += strong ? 56 : 17;
     if (secure && (closing || danger <= 5)) {
-      score += cost * 2.0 + (near ? 85 : 12);
+      score += cost * (rules.countLeftovers ? 1.2 : 2.0) + (near ? 85 : 12);
     }
     if (cash && !secure) {
-      score -= backed ? 12 : 30;
+      score -= backed ? 12 : (rules.countLeftovers ? 42 : 30);
+    }
+    if (rules.countLeftovers &&
+        cost > 0 &&
+        !trump &&
+        !secure &&
+        !unstoppableFeed) {
+      // Under countLeftovers, gifting a point card to opponents is a 2x swing!
+      score -= cost * (supported ? 0.45 : 1.15);
     }
 
     if (v.freeLead) {
@@ -1629,11 +2067,11 @@ List<int>? omniMove(
       if (urgency) score += strong ? 56 : 17;
       if (trump) {
         score -= 62 + strength * 3;
-        score += pot * 2.2;
+        score += pot * (rules.countLeftovers ? 2.45 : 2.2);
         if (gain > 0 && !closing && danger > 6 && pot < 20 && !mateFinish) {
           score -= gain * .95;
         }
-        if (cost > 0 && strength <= 1) score -= 10;
+        if (cost > 0 && !secure && higherBombs >= 6) score -= 10;
         if (closing) score += 22;
         if (mateFinish && pot >= 10) score += 12;
       } else {
@@ -1678,7 +2116,9 @@ List<int>? omniMove(
         score -= (rank - 10) * 9 + (top ? 9 : 0);
       }
     }
-    if (length == hand.length) score += 250;
+    if (length == hand.length) {
+      score += finishLoses ? -175 : 250;
+    }
     if (cheapTrick && (!v.freeLead || lowLead) && (broken || spentJokers)) {
       continue;
     }
@@ -1788,7 +2228,7 @@ List<int>? omniMove(
     double local;
     try {
       local = tree.eval(next, 0, -1e9, 1e9, extraTricks);
-    } on _SearchAbort {
+    } on SearchBudgetExceeded {
       local = _projectTrickFallback(next, partnerIsOmni, root.turn);
     }
     final tactical = local.clamp(-160, 160).toDouble();
@@ -1799,6 +2239,9 @@ List<int>? omniMove(
         effTacWeight * tactical +
         (e.value - ordered.first.value).clamp(-140, 0) * priorWeight;
 
+    if (teammateLeads && !threat && !goingOut && e.key == null) {
+      total += mateFinish ? 14 : 7;
+    }
     if (teamPlan != null && teamPlan.suggests(e.key)) {
       total += (fast || urgentEnemy)
           ? 2.0

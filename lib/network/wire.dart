@@ -9,6 +9,16 @@ abstract final class Wire {
     'mode': r.teamMode.name,
     'games': r.targetGames,
     'turnSeconds': r.turnSeconds,
+    'bonusEnabled': r.bonusEnabled,
+    'countLeftovers': r.countLeftovers,
+    'disabledBombs': [
+      for (final b in Bomb.values)
+        if (r.disabledBombs.contains(b)) b.name,
+    ],
+    'disabledPlays': [
+      for (final p in OptionalPlay.values)
+        if (r.disabledPlays.contains(p)) p.name,
+    ],
     'six': r.sixBonus,
     'seven': r.sevenBonus,
     'eight': r.eightBonus,
@@ -21,6 +31,15 @@ abstract final class Wire {
     teamMode: TeamMode.values.byName(m['mode']),
     targetGames: m['games'],
     turnSeconds: m['turnSeconds'] ?? RuleConfig.defaultTurnSeconds,
+    bonusEnabled: m['bonusEnabled'] ?? true,
+    countLeftovers: m['countLeftovers'] ?? false,
+    disabledBombs: {
+      for (final x in m['disabledBombs'] ?? const []) Bomb.values.byName(x),
+    },
+    disabledPlays: {
+      for (final x in m['disabledPlays'] ?? const [])
+        OptionalPlay.values.byName(x),
+    },
     sixBonus: m['six'],
     sevenBonus: m['seven'],
     eightBonus: m['eight'],
@@ -81,6 +100,7 @@ abstract final class Wire {
     'scores': [
       for (final t in Team.values)
         {
+          'leftover': v.scores[t]!.leftoverScore,
           'grab': v.scores[t]!.capturedScore,
           'bomb': v.scores[t]!.bombBonus,
           'finish': v.scores[t]!.finishBonus,
@@ -119,6 +139,7 @@ abstract final class Wire {
       scores: Map.unmodifiable({
         for (final t in Team.values)
           t: TeamScore(
+            leftoverScore: scores[t.index]['leftover'] ?? 0,
             capturedScore: scores[t.index]['grab'],
             bombBonus: scores[t.index]['bomb'],
             finishBonus: scores[t.index]['finish'],
