@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_webrtc/flutter_webrtc.dart' show createPeerConnection;
 
 import '../edition.dart';
+import '../mods/card_counter.dart';
 import '../access/grant.dart';
 import '../access/host_access.dart';
 import '../players/computer.dart';
@@ -32,10 +33,31 @@ import '../qianjiang_510k.dart';
 enum Scene { hall, room, table, result }
 
 class LocalSession extends ChangeNotifier {
-  LocalSession({Random? random, this.store, this.access, this.issuer})
-    : _random = random ?? Random.secure() {
+  LocalSession({
+    Random? random,
+    this.store,
+    this.access,
+    this.issuer,
+    this.counter,
+  }) : _random = random ?? Random.secure() {
     access?.addListener(notifyListeners);
   }
+  final CardCounterMod? counter;
+  bool _counterOpen = false;
+  bool get showCounter =>
+      _counterOpen &&
+      counter != null &&
+      scene == Scene.table &&
+      !covered &&
+      !paused &&
+      (solo || !botTurn);
+
+  void toggleCounter() {
+    if (counter == null || scene != Scene.table || covered || paused) return;
+    _counterOpen = !_counterOpen;
+    notifyListeners();
+  }
+
   final HostAccess? access;
   final Issuer? issuer;
   bool get canHost => !memberOnly || access?.active == true;
@@ -298,6 +320,37 @@ class LocalSession extends ChangeNotifier {
       (!online || isHost) &&
       !waitingForNetwork;
 
+  Surrender? get surrenderOption {
+    if (!desktopTable || scene != Scene.table || paused || waitingForNetwork) {
+      return null;
+    }
+    // On a shared device only the revealed human seat can vote.
+    if (!online && !solo && (covered || botTurn)) return null;
+    return view.surrenderOption;
+  }
+
+  void surrender(Surrender action, {bool decline = false}) {
+    final current = surrenderOption;
+    if (current != action &&
+        !(current == Surrender.accept && action == Surrender.vote)) {
+      return;
+    }
+    if (online) {
+      _peer!.send('surrender', {'action': action.name, 'decline': decline});
+      return;
+    }
+    _match!.surrender(view.player, action, decline: decline);
+    if (finished) {
+      winFlash = false;
+      notice = '投降结算';
+      scene = Scene.result;
+      actor = host;
+      _remember(view);
+      _newTurn();
+    }
+    notifyListeners();
+  }
+
   void setPaused(bool value) {
     if (!canPause || paused == value) return;
     if (online) {
@@ -436,6 +489,7 @@ class LocalSession extends ChangeNotifier {
     winFlash = m['flash'];
     lastPlay = m['last'] == null ? null : Wire.readPlay(m['last']);
     _remote = state;
+    counter?.observe(m['match'] ?? 0, state, lastPlay);
     _autoPass = m['autoPass'] == true;
     _clock.reset(Duration(milliseconds: m['turnMs'] ?? 0));
     if (scene == Scene.table && state?.phase == Phase.playing) _clock.resume();
@@ -495,6 +549,7 @@ class LocalSession extends ChangeNotifier {
     _p2pGuest = null;
     _server = null;
     _remote = null;
+    counter?.reset();
     _recorded = null;
     _entries = const [];
     offline.clear();
@@ -774,6 +829,8 @@ class LocalSession extends ChangeNotifier {
       players: seats.cast<String>(),
       rules: rules,
       random: _random,
+      recordMoves: desktopTable,
+      computers: computers.levels.keys,
     );
     seats = List<String?>.of(_match!.seats);
     for (final p in ready) {
@@ -815,11 +872,11 @@ class LocalSession extends ChangeNotifier {
     final team = Team.values[before.seats.indexOf(id) % 2];
     final notes = <String>[];
     if (ids == null) {
-      _match!.pass(id);
+      _match!.pass(id, timedOut: timedOut);
       notes.add('$id 过牌');
       if (view.freeLead) notes.add('$turn 获得牌权');
     } else {
-      lastPlay = _match!.play(id, ids);
+      lastPlay = _match!.play(id, ids, timedOut: timedOut);
       notes.add('$id 出了 ${ids.length} 张');
     }
     final after = view;
@@ -864,6 +921,8 @@ class LocalSession extends ChangeNotifier {
       'game': after.game,
       'seats': after.seats,
       'order': after.finishOrder,
+      if (after.moves.isNotEmpty) 'moves': Wire.moves(after.moves),
+      if (after.surrendered != null) 'surrendered': after.surrendered!.index,
       'mode': online ? (p2p ? '远程联机' : '同一 Wi-Fi') : (solo ? '单人练习' : '共用设备'),
       'target': after.rules.targetGames,
       'rules': Wire.config(after.rules),

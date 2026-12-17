@@ -12,6 +12,8 @@ final class GameEngine {
     required String host,
     required List<String> players,
     RuleConfig? rules,
+    Iterable<String> computers = const [],
+    bool recordMoves = true,
     Random? random,
     DateTime Function()? clock,
   }) {
@@ -31,10 +33,62 @@ final class GameEngine {
       config,
       rng,
       clock ?? DateTime.now,
+      Set.unmodifiable(computers),
+      recordMoves,
     );
   }
 
-  GameEngine._(this.host, this.seats, this.rules, this._random, this._clock);
+  GameEngine._(
+    this.host,
+    this.seats,
+    this.rules,
+    this._random,
+    this._clock,
+    this._computers,
+    this._recordMoves,
+  );
+
+  final Set<String> _computers;
+  final bool _recordMoves;
+  final _moves = <PublicMove>[];
+
+  // A team can have one pending vote. The second distinct vote ends the match.
+  final _votes = <Team, String>{};
+
+  Surrender? _option(String actor) {
+    if (phase != Phase.playing || _computers.contains(actor)) return null;
+    final team = _deal!.teamOf(actor);
+    final partner = seats[(seats.indexOf(actor) + 2) % 4];
+    if (_computers.contains(partner)) {
+      final vsAI = _computers.any((id) => _deal!.teamOf(id) != team);
+      return actor == host && vsAI ? Surrender.direct : null;
+    }
+    final vote = _votes[team];
+    if (vote == null) return Surrender.vote;
+    return vote == actor ? Surrender.withdraw : Surrender.accept;
+  }
+
+  void surrender(String actor, Surrender action, {bool decline = false}) {
+    _checkPlayer(actor);
+    final option = _option(actor);
+    // Both teammates may send a first vote before either sees the other's.
+    final simultaneous = action == Surrender.vote && option == Surrender.accept;
+    if ((action != option && !simultaneous) ||
+        (decline && action != Surrender.accept)) {
+      throw const RuleViolation(Violation.wrongPhase);
+    }
+    final deal = _deal!;
+    final team = deal.teamOf(actor);
+    if (decline || option == Surrender.withdraw) {
+      _votes.remove(team);
+    } else if (option == Surrender.vote) {
+      _votes[team] = actor;
+    } else {
+      _history.add(GameResult(deal.book, deal.finishOrder, const {}, team));
+      _votes.clear();
+      _phase = Phase.ended;
+    }
+  }
 
   final String host;
   final List<String> seats;
@@ -66,7 +120,9 @@ final class GameEngine {
   int cumulative(Team team) =>
       _history.fold(0, (sum, game) => sum + game.scores[team]!.totalScore);
   Outcome? get outcome => phase == Phase.ended
-      ? Outcome.compare(cumulative(Team.a), cumulative(Team.b))
+      ? (_history.last.surrendered != null
+            ? _history.last.outcome
+            : Outcome.compare(cumulative(Team.a), cumulative(Team.b)))
       : null;
 
   void setReady(String player, {bool ready = true}) {
@@ -88,13 +144,24 @@ final class GameEngine {
       throw const RuleViolation(Violation.notReady);
     }
     _deal = Deal(seats, rules, _history.length + 1, _random);
+    _votes.clear();
+    _moves.clear();
     _ready.clear();
     _phase = Phase.playing;
   }
 
-  TablePlay play(String player, List<int> cardIds) {
+  TablePlay play(String player, List<int> cardIds, {bool timedOut = false}) {
     _requireTurn(player);
+    final trick = _deal!.trick;
     final (accepted, result) = _deal!.play(cardIds, _clock().toUtc());
+    if (_recordMoves) {
+      _moves.add((
+        trick: trick,
+        seat: seats.indexOf(player),
+        cards: accepted.cards,
+        timedOut: timedOut,
+      ));
+    }
     if (result == null) return accepted;
     _history.add(result);
     _phase = _history.length == rules.targetGames
@@ -103,9 +170,18 @@ final class GameEngine {
     return accepted;
   }
 
-  void pass(String player) {
+  void pass(String player, {bool timedOut = false}) {
     _requireTurn(player);
+    final trick = _deal!.trick;
     _deal!.pass(_clock().toUtc());
+    if (_recordMoves) {
+      _moves.add((
+        trick: trick,
+        seat: seats.indexOf(player),
+        cards: const <PlayingCard>[],
+        timedOut: timedOut,
+      ));
+    }
   }
 
   void endMatch(String actor) {
@@ -130,6 +206,7 @@ final class GameEngine {
   void disconnect(String player) {
     _checkPlayer(player);
     if (_phase == Phase.ended) throw const RuleViolation(Violation.wrongPhase);
+    _votes.clear();
     _offline.add(player);
     _ready.remove(player);
   }
@@ -143,7 +220,11 @@ final class GameEngine {
   GameView viewFor(String player) {
     _checkPlayer(player);
     final deal = _deal;
+    final surrendered = phase == Phase.ended ? _history.last.surrendered : null;
     return GameView(
+      moves: _moves,
+      surrendered: surrendered,
+      surrenderOption: _option(player),
       player: player,
       seats: seats,
       rules: rules,
@@ -153,7 +234,7 @@ final class GameEngine {
       game: deal?.book.game ?? 0,
       trick: deal?.trick ?? 0,
       turn: turn,
-      pendingScore: deal?.book.pendingScore ?? 0,
+      pendingScore: surrendered == null ? deal?.book.pendingScore ?? 0 : 0,
       cumulativeScores: {
         for (final team in Team.values) team: cumulative(team),
       },
@@ -164,10 +245,10 @@ final class GameEngine {
       matchOutcome: outcome,
       scores:
           deal?.book.scores ?? const {Team.a: TeamScore(), Team.b: TeamScore()},
-      ownHand: deal?.hand(player) ?? const [],
+      ownHand: surrendered == null ? deal?.hand(player) ?? const [] : const [],
       remaining: deal?.remaining ?? {for (final id in seats) id: 0},
-      table: deal?.table ?? const [],
-      passed: deal?.passed ?? const {},
+      table: surrendered == null ? deal?.table ?? const [] : const [],
+      passed: surrendered == null ? deal?.passed ?? const {} : const {},
       finishOrder: deal?.finishOrder ?? const [],
       leftovers: switch (phase) {
         Phase.betweenGames || Phase.ended => _history.last.leftovers,

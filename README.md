@@ -10,13 +10,15 @@
 
 [查看积分明细](docs/previews/windows-047/scores.png) · [无牌可接提示](docs/previews/windows-048/auto-pass.png)
 
-## Windows 与安卓 0.4.25+31
+## Windows 与安卓 0.4.29+35
 
-[下载 0.4.25](https://github.com/Otoember/qianjiang-510k/releases/tag/v0.4.25) · [Windows 电脑版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/510K-Windows-x64-0.4.25.zip) · [安卓完整版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/510K-Android-arm64-full-0.4.25.apk) · [安卓成员版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/510K-Android-arm64-member-0.4.25.apk)
+[下载 0.4.29](https://github.com/Otoember/qianjiang-510k/releases/tag/v0.4.29) · [Windows 电脑版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.29/510K-Windows-x64-0.4.29.zip) · [安卓完整版](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.29/510K-Android-arm64-full-0.4.29.apk)
 
-0.4.25 延续第 4 版联机规则。标准和进阶 AI 按房间禁用项、牌型顺序和计分方式评估出牌。结算中点击「查看余牌」可返回摊牌画面，点「查看结算」返回。开启余牌计分时，牌桌标亮分牌，积分明细列出各人的 5、10、K 张数和得分。
+本次发布 Windows x64 和 Android ARM64 完整版，安卓成员版暂不更新。Windows 版新增回合特效、按轮出牌记录与队内投降。可选记牌器支持独立窗口、调节不透明度及恢复上次布局，安装方式见[玩法说明](docs/GAME_RULES.md)。
 
-本版新保存的战绩可在「战绩 → 查看详情 → 本局规则」查看当时的房间设置。「得分明细」优先显示终局加分。旧战绩缺少玩法记录时不提供回看入口。
+0.4.29 延续第 4 版联机规则。标准和进阶 AI 按房间禁用项、牌型顺序和计分方式评估出牌。结算中点击「查看余牌」可返回摊牌画面，点「查看结算」返回。开启余牌计分时，牌桌标亮分牌，积分明细列出各人的 5、10、K 张数和得分。
+
+新保存的战绩可在「战绩 → 查看详情 → 本局规则」查看当时的房间设置。「得分明细」优先显示终局加分。旧战绩缺少玩法记录时不提供回看入口。
 
 和 AI 打牌时，点牌桌右上角的暂停键（Ⅱ），再点「继续游戏」从原来的剩余时间接着打。暂停会保留已选手牌，停止 AI 出牌、出牌倒计时和自动过牌。单人练习、含 AI 的共用设备对局都可使用。联机房有 AI 时仅房主能暂停和继续，纯真人对局保持原样。退出牌局会丢失未完成的进度。
 
@@ -45,8 +47,8 @@ Windows、安卓完整版和成员版均使用第 4 版规则协议。使用 0.4
 [牌型提示](docs/previews/table-0410/play.png) · [头像报单](docs/previews/table-0410/single.png) · [头像报双](docs/previews/table-0410/double.png) · [八炸特效视频](docs/previews/table-0410/eight.mp4)
 
 - Windows x64 版完整解压 ZIP 后运行文件夹内的 `qianjiang_510k.exe`，保留同目录的 DLL 和 data 文件夹。
-- Android ARM64 版文件名中的 full 表示完整版，member 表示成员版。两款 APK 采用 release 模式构建并沿用 0.4.24 的调试签名。升级时请选用相同类型的 APK。
-- 三个安装包的 [SHA-256 校验值](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.25/SHA256-0.4.25.txt) 与发布附件一一对应。原生 iOS 需 Mac 和 Xcode 构建。
+- 安卓完整版为 ARM64 release 构建，沿用上一版的调试签名。
+- 两个下载文件的 [SHA-256 校验值](https://github.com/Otoember/qianjiang-510k/releases/download/v0.4.29/SHA256-0.4.29.txt) 与发布附件一一对应。原生 iOS 需 Mac 和 Xcode 构建。
 - 参加联机的好友请使用同一版本。用手机浏览器扫房主的二维码也能参加同一 Wi-Fi 下的游戏。
 
 ## 安卓成员版

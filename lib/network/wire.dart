@@ -1,3 +1,4 @@
+import '../edition.dart';
 import '../qianjiang_510k.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -81,8 +82,35 @@ abstract final class Wire {
     cardIds: (m['ids'] as List).cast<int>(),
   );
 
+  // Compact seat-indexed rows keep a complete deal small on resync.
+  static List<List<int>> moves(List<PublicMove> events) => [
+    for (final e in events)
+      [
+        e.trick,
+        e.seat,
+        e.timedOut ? 1 : 0,
+        for (final card in e.cards) card.id,
+      ],
+  ];
+
+  static List<PublicMove> readMoves(List rows) => [
+    for (final row in rows.cast<List>())
+      (
+        trick: row[0] as int,
+        seat: row[1] as int,
+        timedOut: row[2] == 1,
+        cards: List<PlayingCard>.unmodifiable(
+          row.skip(3).map((id) => Deck.cards[id as int]),
+        ),
+      ),
+  ];
+
   static Json game(GameView v, {bool showResult = true}) => {
     'phase': v.phase.name,
+    if (v.moves.isNotEmpty) 'moves': moves(v.moves),
+    if (desktopTable && v.surrenderOption != null)
+      'surrenderOption': v.surrenderOption!.name,
+    if (v.surrendered != null) 'surrendered': v.surrendered!.index,
     'game': v.game,
     'trick': v.trick,
     'turn': v.turn,
@@ -116,6 +144,13 @@ abstract final class Wire {
     final scores = g['scores'] as List;
     return GameView(
       player: m['you'],
+      moves: desktopTable ? readMoves(g['moves'] ?? const []) : const [],
+      surrenderOption: g['surrenderOption'] == null
+          ? null
+          : Surrender.values.byName(g['surrenderOption']),
+      surrendered: g['surrendered'] == null
+          ? null
+          : Team.values[g['surrendered']],
       rules: config,
       phase: Phase.values.byName(g['phase']),
       seats: List<String>.unmodifiable(m['seats']),

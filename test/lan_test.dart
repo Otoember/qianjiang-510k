@@ -87,6 +87,42 @@ void main() {
     await command('A', 'start');
   }
 
+  test('同队同时投票按连接身份结算，跨队不可见，撤回和拒绝后继续', () async {
+    await start();
+    final leader = view('A').turn!;
+    final id = view(leader).ownHand.first.id;
+    await command(leader, 'play', {
+      'ids': [id],
+    });
+    final next = view('A').turn!;
+    await command(next, 'pass');
+    final turn = view('A').turn!;
+    final turnNumber = server.room.turnNumber;
+    await command('A', 'surrender', {'action': 'vote', 'player': 'B'});
+    expect(view('A').surrenderOption, Surrender.withdraw);
+    expect(view('C').surrenderOption, Surrender.accept);
+    expect(view('B').surrenderOption, Surrender.vote);
+    await command('C', 'surrender', {'action': 'accept', 'decline': true});
+    await command('A', 'surrender', {'action': 'vote'});
+    await command('A', 'surrender', {'action': 'withdraw'});
+    expect(view('C').surrenderOption, Surrender.vote);
+    expect(view('D').turn, turn);
+    expect(server.room.turnNumber, turnNumber);
+    peers['B']!.send('surrender', {'action': 'vote'});
+    peers['D']!.send('surrender', {'action': 'vote'});
+    await until(() => server.room.stage == 'result');
+    await settle();
+    for (final p in players) {
+      final v = view(p);
+      expect(v.surrendered, Team.b);
+      expect(v.matchOutcome, Outcome.teamA);
+      expect(v.moves, hasLength(2));
+      expect(v.moves.last.cards, isEmpty);
+      expect(v.moves.expand((m) => m.cards).single.id, id);
+      expect(v.ownHand, isEmpty);
+    }
+  }, skip: !Platform.isWindows);
+
   test('自定义禁用与计分开关同步到四个座位，余牌分与累计一致', () async {
     final config = Wire.config(
       RuleConfig(

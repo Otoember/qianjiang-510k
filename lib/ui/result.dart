@@ -1,6 +1,7 @@
 import '../local/session.dart';
 import '../qianjiang_510k.dart';
 import 'info.dart';
+import 'move_history.dart';
 import 'cards.dart' show pointCardsBrief;
 import 'kit.dart';
 import 'lan.dart';
@@ -82,7 +83,9 @@ class Settlement extends StatelessWidget {
                     child: Align(
                       alignment: Alignment.centerRight,
                       child: label(
-                        finalMatch
+                        v.surrendered != null
+                            ? '${v.surrendered!.label}投降 · 整场判负'
+                            : finalMatch
                             ? '总成绩  ${winner(v.matchOutcome!)}'
                             : gap == 0
                             ? '双方同分'
@@ -116,25 +119,32 @@ class Settlement extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    label('走牌顺序', color: muted, size: 13),
+                    label(
+                      v.surrendered == null ? '走牌顺序' : '仅保留已入账的分数，桌面待收分和余牌不计分。',
+                      color: muted,
+                      size: 13,
+                    ),
                     const SizedBox(width: 10),
-                    for (final (i, id) in v.finishOrder.indexed) ...[
-                      if (i > 0)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 8),
-                          child: Icon(
-                            Icons.arrow_forward_rounded,
-                            color: muted,
-                            size: 15,
+                    if (v.surrendered == null)
+                      for (final (i, id) in v.finishOrder.indexed) ...[
+                        if (i > 0)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8),
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              color: muted,
+                              size: 15,
+                            ),
+                          ),
+                        label(
+                          id,
+                          size: 14,
+                          bold: true,
+                          color: teamColor(
+                            Team.values[v.seats.indexOf(id) % 2],
                           ),
                         ),
-                      label(
-                        id,
-                        size: 14,
-                        bold: true,
-                        color: teamColor(Team.values[v.seats.indexOf(id) % 2]),
-                      ),
-                    ],
+                      ],
                     if (v.rules.countLeftovers) ...[
                       for (final id in v.seats)
                         if (!v.finishOrder.contains(id) &&
@@ -177,6 +187,16 @@ class Settlement extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  if (v.moves.isNotEmpty) ...[
+                    Command(
+                      '出牌记录',
+                      () => reviewMoves(c, s),
+                      width: 105,
+                      height: 38,
+                      tone: Tone.glass,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
                   if (onViewLeftovers != null) ...[
                     Command(
                       '查看余牌',
@@ -303,7 +323,8 @@ class Settlement extends StatelessWidget {
                           Portrait(s.face(id), d: 29, tint: tint),
                           const SizedBox(width: 6),
                           Flexible(child: label(id, bold: true, size: 14)),
-                          if (v.rules.countLeftovers) ...[
+                          if (v.rules.countLeftovers &&
+                              v.surrendered == null) ...[
                             const SizedBox(width: 4),
                             Container(
                               padding: const EdgeInsets.symmetric(

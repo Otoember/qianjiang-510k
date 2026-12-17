@@ -1,5 +1,11 @@
 import 'dart:async';
 
+import 'turn_glow.dart';
+
+import '../edition.dart';
+import 'move_history.dart';
+import 'surrender.dart';
+
 import '../audio/game_audio.dart';
 
 import '../local/session.dart';
@@ -169,6 +175,11 @@ class _GameTableState extends State<GameTable> {
       clearEffects();
       return;
     }
+    if (v.surrendered != null) {
+      _finishes.clear();
+      clearEffects();
+      return;
+    }
     final ending = old.gameOutcome == null && v.gameOutcome != null;
     final closed = ending || v.trick != old.trick;
     final paid = Team.values.any(
@@ -242,6 +253,13 @@ class _GameTableState extends State<GameTable> {
 
   @override
   Widget build(BuildContext c) {
+    final option = s.surrenderOption;
+    final active =
+        desktopTable &&
+        s.scene == Scene.table &&
+        s.myMove &&
+        !s.covered &&
+        !s.autoPassing;
     final finished = finisher;
     final award = recent;
     final money = bonus;
@@ -350,10 +368,18 @@ class _GameTableState extends State<GameTable> {
                     Flexible(
                       child: Container(
                         padding: EdgeInsets.symmetric(
-                          horizontal: s.canPause ? 5 : 12,
+                          horizontal: desktopTable
+                              ? 3
+                              : s.canPause
+                              ? 5
+                              : 12,
                           vertical: 6,
                         ),
-                        decoration: panel(radius: 12, color: deep),
+                        decoration: panel(
+                          radius: 12,
+                          color: active ? const Color(0xff44341c) : deep,
+                          border: active ? gold : line,
+                        ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -383,26 +409,55 @@ class _GameTableState extends State<GameTable> {
                         ),
                       ),
                     ),
-                    if (s.canPause) ...[
-                      const SizedBox(width: 6),
-                      RoundKey(
-                        Icons.pause_rounded,
-                        '暂停游戏',
-                        () => s.setPaused(true),
+                    if (desktopTable) ...[
+                      const SizedBox(width: 4),
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Command(
+                            '出牌记录',
+                            () => reviewMoves(c, s),
+                            width: 76,
+                            height: option == null ? 36 : 27,
+                            size: 14,
+                          ),
+                          if (option != null) ...[
+                            const SizedBox(height: 4),
+                            SurrenderButton(s, option),
+                          ],
+                        ],
                       ),
                     ],
-                    const SizedBox(width: 7),
-                    RoundKey(
-                      Icons.tune,
-                      '查看规则',
-                      () => console(c, s),
-                      diameter: 36,
+                    const SizedBox(width: 5),
+                    Flex(
+                      direction: desktopTable ? Axis.vertical : Axis.horizontal,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (s.canPause) ...[
+                          RoundKey(
+                            Icons.pause_rounded,
+                            '暂停游戏',
+                            () => s.setPaused(true),
+                            diameter: desktopTable ? 28 : 40,
+                          ),
+                          SizedBox(
+                            width: desktopTable ? 0 : 7,
+                            height: desktopTable ? 3 : 0,
+                          ),
+                        ],
+                        RoundKey(
+                          Icons.tune,
+                          '查看规则',
+                          () => console(c, s),
+                          diameter: desktopTable && s.canPause ? 28 : 36,
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 7),
+                    const SizedBox(width: 5),
                     Command(
                       '回大厅',
                       () => quitTable(c, s),
-                      width: 67,
+                      width: desktopTable ? 58 : 67,
                       height: 36,
                       size: 15,
                       tone: Tone.glass,
@@ -828,6 +883,24 @@ class _Trick extends StatelessWidget {
   Widget build(BuildContext context) {
     final play = last;
     if (play == null) {
+      if (desktopTable && v.turn == v.player) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.style_rounded, color: gold, size: 42),
+              const SizedBox(height: 5),
+              RotatedBox(
+                quarterTurns: 1,
+                child: CustomPaint(
+                  size: const Size(35, 29),
+                  painter: const _Pointer(),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
       return Center(
         child: label(
           v.turn == v.player ? '自由出牌' : '${v.turn} 先出',
@@ -1060,7 +1133,7 @@ class _Seat extends StatelessWidget {
     return Semantics(
       label: active ? '轮到 $id 出牌' : null,
       child: SizedBox(
-        width: wide ? 193 : 99,
+        width: wide ? (desktopTable ? 165 : 193) : 99,
         height: wide ? 58 : 132,
         child: wide
             ? Row(
@@ -1244,144 +1317,162 @@ class _HandState extends State<_Hand> {
     final n = (cards.length / 2).ceil();
     return Column(
       children: [
-        SizedBox(
-          height: 48,
-          child: Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Portrait(s.face(v.player), d: 40, tint: teamColor(team)),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (cards.length == 1 || cards.length == 2)
-                            Flexible(child: _Warning(cards.length))
-                          else
-                            label(
-                              '${team.label} · ${cards.length} 张',
-                              bold: true,
-                              color: teamColor(team),
-                              size: 17,
-                            ),
-                          if (description != null)
-                            Flexible(
-                              child: label(
-                                description,
-                                size: 16,
+        TurnGlow(
+          avatar: true,
+          active: desktopTable && s.myMove && !s.autoPassing,
+          child: SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Portrait(s.face(v.player), d: 40, tint: teamColor(team)),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (cards.length == 1 || cards.length == 2)
+                              Flexible(child: _Warning(cards.length))
+                            else
+                              label(
+                                '${team.label} · ${cards.length} 张',
                                 bold: true,
-                                color: valid ? paper : const Color(0xffffaf89),
+                                color: teamColor(team),
+                                size: 17,
                               ),
-                            )
-                          else if (s.myMove &&
-                              !s.autoPassing &&
-                              cards.length > 2)
-                            label('轮到你', color: mint, bold: true, size: 15),
-                        ],
+                            if (description != null)
+                              Flexible(
+                                child: label(
+                                  description,
+                                  size: 16,
+                                  bold: true,
+                                  color: valid
+                                      ? paper
+                                      : const Color(0xffffaf89),
+                                ),
+                              )
+                            else if (!desktopTable &&
+                                s.myMove &&
+                                !s.autoPassing &&
+                                cards.length > 2)
+                              label('轮到你', color: mint, bold: true, size: 15),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              if (s.autoPassing) ...[
-                Command(
-                  '过牌',
-                  () => s.act(null),
-                  tone: Tone.teal,
-                  width: 74,
-                  height: 39,
-                ),
-                const SizedBox(width: 15),
-                SizedBox(width: 297, child: _TurnTime(s, passPrompt: true)),
-              ] else if (confirmingPass) ...[
-                SizedBox(
-                  width: 125,
-                  child: label(
-                    '已选 ${pick.length} 张，仍要过牌？',
-                    size: 15,
-                    color: gold,
+                    ],
                   ),
                 ),
-                const SizedBox(width: 10),
-                Command(
-                  '确认过牌',
-                  pass,
-                  tone: Tone.caution,
-                  width: 102,
-                  height: 39,
-                ),
-                const SizedBox(width: 18),
-                Command(
-                  '继续选牌',
-                  () => setState(() => confirmingPass = false),
-                  tone: Tone.amber,
-                  width: 112,
-                  height: 41,
-                ),
-              ] else ...[
-                Command(
-                  '过牌',
-                  !s.myMove || v.freeLead ? null : pass,
-                  tone: Tone.glass,
-                  width: 74,
-                  height: 37,
-                ),
-                const SizedBox(width: 15),
-                Command(
-                  '清除',
-                  pick.isEmpty ? null : () => setState(pick.clear),
-                  tone: Tone.glass,
-                  width: 67,
-                  height: 37,
-                  size: 15,
-                ),
-                const SizedBox(width: 8),
-                Command(
-                  '提示',
-                  s.myMove ? hint : null,
-                  icon: Icons.lightbulb_outline_rounded,
-                  tone: Tone.teal,
-                  width: 88,
-                  height: 37,
-                  size: 15,
-                ),
-                const SizedBox(width: 20),
-                Command(
-                  '出牌',
-                  valid ? () => s.act(pick.toList()) : null,
-                  tone: Tone.flame,
-                  icon: Icons.send_rounded,
-                  width: 114,
-                  height: 43,
-                  size: 18,
+                if (s.autoPassing) ...[
+                  Command(
+                    '过牌',
+                    () => s.act(null),
+                    tone: Tone.teal,
+                    width: 74,
+                    height: 39,
+                  ),
+                  const SizedBox(width: 15),
+                  SizedBox(width: 297, child: _TurnTime(s, passPrompt: true)),
+                ] else if (confirmingPass) ...[
+                  SizedBox(
+                    width: 125,
+                    child: label(
+                      '已选 ${pick.length} 张，仍要过牌？',
+                      size: 15,
+                      color: gold,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Command(
+                    '确认过牌',
+                    pass,
+                    tone: Tone.caution,
+                    width: 102,
+                    height: 39,
+                  ),
+                  const SizedBox(width: 18),
+                  Command(
+                    '继续选牌',
+                    () => setState(() => confirmingPass = false),
+                    tone: Tone.amber,
+                    width: 112,
+                    height: 41,
+                  ),
+                ] else ...[
+                  Command(
+                    '过牌',
+                    !s.myMove || v.freeLead ? null : pass,
+                    tone: Tone.glass,
+                    width: 74,
+                    height: 37,
+                  ),
+                  const SizedBox(width: 15),
+                  Command(
+                    '清除',
+                    pick.isEmpty ? null : () => setState(pick.clear),
+                    tone: Tone.glass,
+                    width: 67,
+                    height: 37,
+                    size: 15,
+                  ),
+                  const SizedBox(width: 8),
+                  Command(
+                    '提示',
+                    s.myMove ? hint : null,
+                    icon: Icons.lightbulb_outline_rounded,
+                    tone: Tone.teal,
+                    width: 88,
+                    height: 37,
+                    size: 15,
+                  ),
+                  const SizedBox(width: 20),
+                  Command(
+                    '出牌',
+                    valid ? () => s.act(pick.toList()) : null,
+                    tone: Tone.flame,
+                    icon: Icons.send_rounded,
+                    width: 114,
+                    height: 43,
+                    size: 18,
+                  ),
+                ],
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (s.counter != null) ...[
+                        Command(
+                          '记牌',
+                          s.toggleCounter,
+                          width: 55,
+                          height: 35,
+                          size: 15,
+                          tone: s.showCounter ? Tone.amber : Tone.teal,
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      RoundKey(
+                        Icons.visibility_off_outlined,
+                        '隐藏手牌',
+                        () => s.cover(),
+                        diameter: 36,
+                      ),
+                      const SizedBox(width: 8),
+                      RoundKey(
+                        large
+                            ? Icons.view_stream_outlined
+                            : Icons.view_agenda_outlined,
+                        '切换单双排',
+                        () => setState(() => large = !large),
+                        diameter: 36,
+                      ),
+                    ],
+                  ),
                 ),
               ],
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    RoundKey(
-                      Icons.visibility_off_outlined,
-                      '隐藏手牌',
-                      () => s.cover(),
-                      diameter: 36,
-                    ),
-                    const SizedBox(width: 8),
-                    RoundKey(
-                      large
-                          ? Icons.view_stream_outlined
-                          : Icons.view_agenda_outlined,
-                      '切换单双排',
-                      () => setState(() => large = !large),
-                      diameter: 36,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
         ),
         Expanded(

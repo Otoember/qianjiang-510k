@@ -1,6 +1,7 @@
 import '../local/session.dart';
 import '../qianjiang_510k.dart';
 import 'kit.dart';
+import 'move_history.dart';
 import '../network/wire.dart';
 import 'rule_summary.dart';
 
@@ -62,10 +63,15 @@ class _Round {
     ].join(' · ');
   }
 
-  int get winner =>
-      scores[0] == scores[1] ? -1 : (scores[0] > scores[1] ? 0 : 1);
+  int? get surrendered => data['surrendered'];
+  int get winner => surrendered != null
+      ? 1 - surrendered!
+      : scores[0] == scores[1]
+      ? -1
+      : (scores[0] > scores[1] ? 0 : 1);
   String get outcome => winner < 0 ? '平局' : '${_teams[winner]}胜';
   String get totalLabel {
+    if (surrendered != null) return '全场$outcome';
     if (data['ended'] != true) return '累计比分';
     return switch (Outcome.compare(totals.first, totals.last)) {
       Outcome.teamA => '全场甲队胜',
@@ -159,6 +165,23 @@ class _HistoryState extends State<_History> {
                         ),
                       ),
                     ),
+                    if (r != null && r.data['moves'] is List) ...[
+                      Command(
+                        '出牌记录',
+                        () => sheet<void>(
+                          context,
+                          '出牌记录 · 第 ${r.data['game']} 局',
+                          MoveHistory(r.seats, Wire.readMoves(r.data['moves'])),
+                          width: 684,
+                          fixed: true,
+                        ),
+                        width: 86,
+                        height: 32,
+                        size: 13,
+                        tone: Tone.glass,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     if (r?.rules != null) ...[
                       Command(
                         '本局规则',
@@ -524,7 +547,9 @@ class _Detail extends StatelessWidget {
                   ),
                 ),
                 label(
-                  r.data['target'] == 1
+                  r.surrendered != null
+                      ? '${_teams[r.surrendered!]}投降 · 全场${r.outcome}'
+                      : r.data['target'] == 1
                       ? (r.winner < 0
                             ? '双方同分'
                             : '${_teams[r.winner]}领先 ${(r.scores.first - r.scores.last).abs()} 分')
@@ -656,7 +681,9 @@ class _Order extends StatelessWidget {
               final seat = r.seats.indexOf(id);
               final finished = i < r.order.length;
               final hasLeftover =
-                  r.parts != null && r.parts!.every((p) => p.length >= 4);
+                  r.surrendered == null &&
+                  r.parts != null &&
+                  r.parts!.every((p) => p.length >= 4);
               final leftPts = !finished && hasLeftover
                   ? r.credits
                         .where(

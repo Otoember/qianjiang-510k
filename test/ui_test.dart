@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -133,6 +134,7 @@ void main() {
         'icons',
         'parts',
         'credits',
+        if (Platform.isWindows) 'moves',
       ]),
     );
     expect(loaded.code, isNull);

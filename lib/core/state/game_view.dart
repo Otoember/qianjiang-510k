@@ -36,6 +36,16 @@ final class TablePlay {
   final List<PlayingCard> cards;
 }
 
+/// Only accepted, public actions. Empty cards denote a pass.
+typedef PublicMove = ({
+  int trick,
+  int seat,
+  List<PlayingCard> cards,
+  bool timedOut,
+});
+
+enum Surrender { direct, vote, accept, withdraw }
+
 enum HandCall { single, pair }
 
 /// During play only ownHand contains unplayed cards. After closure the
@@ -52,6 +62,9 @@ final class GameView {
     required this.scores,
     required Map<Team, int> cumulativeScores,
     required this.gameOutcome,
+    this.surrendered,
+    this.surrenderOption,
+    List<PublicMove> moves = const [],
     required this.matchOutcome,
     required this.seats,
     required this.ready,
@@ -62,7 +75,8 @@ final class GameView {
     required Set<String> passed,
     required List<String> finishOrder,
     Map<String, List<PlayingCard>> leftovers = const {},
-  }) : leftovers = gameOutcome == null
+  }) : moves = List.unmodifiable(moves),
+       leftovers = gameOutcome == null
            ? const {}
            : Map.unmodifiable({
                for (final e in leftovers.entries)
@@ -75,6 +89,9 @@ final class GameView {
        passed = Set.unmodifiable(passed),
        finishOrder = List.unmodifiable(finishOrder);
 
+  final Team? surrendered;
+  final Surrender? surrenderOption;
+  final List<PublicMove> moves;
   final String player;
   final Phase phase;
   final RuleConfig rules;

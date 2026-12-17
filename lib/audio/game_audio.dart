@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../local/session.dart';
+import '../edition.dart';
 import '../qianjiang_510k.dart';
 import 'music_mixer.dart';
 
@@ -79,7 +80,7 @@ class SoundScene {
   int _ready = 0, _players = 0;
   int? _game, _card;
   String? _turn;
-  bool _paused = false, _urgent = false;
+  bool _paused = false, _urgent = false, _turnAlerted = false;
   int _bonus = 0, _captured = 0;
   Music? music;
   void update(LocalSession s, void Function(Cue, int) sound) {
@@ -118,6 +119,16 @@ class SoundScene {
         : urgent
         ? Music.race
         : Music.river;
+    if (first || _turn != v.turn) _turnAlerted = false;
+    if (desktopTable &&
+        !_turnAlerted &&
+        !result &&
+        s.myMove &&
+        !s.covered &&
+        !s.autoPassing) {
+      _turnAlerted = true;
+      sound(Cue.turn, first ? 480 : 270);
+    }
     if (first) {
       if (!result && v.remaining.values.every((n) => n == 27)) {
         sound(Cue.deal, 0);
@@ -145,7 +156,8 @@ class SoundScene {
       if (!result && urgent && !_urgent && v.finishOrder.isEmpty) {
         sound(Cue.endgame, 330);
       }
-      if (!result &&
+      if (!desktopTable &&
+          !result &&
           s.myMove &&
           (s.solo || s.online) &&
           _turn != v.turn &&
@@ -227,6 +239,14 @@ class GameAudio {
       late final Timer timer;
       timer = Timer(Duration(milliseconds: delay), () {
         _pending.remove(timer);
+        if (desktopTable &&
+            cue == Cue.turn &&
+            (session.scene != Scene.table ||
+                !session.myMove ||
+                session.covered ||
+                session.autoPassing)) {
+          return;
+        }
         effect(cue);
       });
       _pending.add(timer);

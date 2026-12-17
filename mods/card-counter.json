@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "enabled": true,
+  "rows": ["outside", "hand", "played"],
+  "descending": true,
+  "highlightPoints": true
+}

@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../edition.dart';
 import '../qianjiang_510k.dart';
 import 'wire.dart';
 import '../players/computer.dart';
@@ -134,7 +135,7 @@ class LanRoom {
     if (!playing || turnNumber != expectedTurn) return false;
     final id = _game!.turn!;
     final autoPass = autoPassPlayer == id;
-    _move(id, timeoutMove(_game!.viewFor(id)));
+    _move(id, timeoutMove(_game!.viewFor(id)), timedOut: !autoPass);
     if (!autoPass) notice = '超时 · $notice';
     revision++;
     return true;
@@ -241,6 +242,8 @@ class LanRoom {
             players: seats.cast<String>(),
             rules: rules,
             random: _rng,
+            recordMoves: desktopTable,
+            computers: computers.levels.keys,
           );
           match++;
         }
@@ -256,6 +259,18 @@ class LanRoom {
         last = null;
         flash = false;
         notice = '${g.turn} 先出';
+      case 'surrender':
+        // The epoch binds votes to this deal. Unlike a play, two votes can
+        // legitimately arrive against the same revision, from distinct peers.
+        if (!desktopTable || !playing) throw const LanError('当前不能投降');
+        final action = Surrender.values.byName(cmd['action']);
+        _game!.surrender(player, action, decline: cmd['decline'] == true);
+        if (_game!.phase == Phase.ended) {
+          stage = 'result';
+          notice = '投降结算';
+          flash = false;
+          _resetReady();
+        }
       case 'pause':
       case 'resume':
         if (computers.levels.isEmpty ||
@@ -297,13 +312,13 @@ class LanRoom {
     swapNote = '换座成功，请重新准备';
   }
 
-  void _move(String id, List<int>? ids) {
+  void _move(String id, List<int>? ids, {bool timedOut = false}) {
     final g = _game!;
     final before = g.viewFor(id);
     if (ids == null) {
-      g.pass(id);
+      g.pass(id, timedOut: timedOut);
     } else {
-      last = g.play(id, ids);
+      last = g.play(id, ids, timedOut: timedOut);
     }
     turnNumber++;
     final after = g.viewFor(id);

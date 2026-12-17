@@ -65,6 +65,7 @@ final class GameResult {
     ScoreBook book,
     List<String> order, [
     Map<String, List<PlayingCard>> unplayed = const {},
+    this.surrendered,
   ]) : leftovers = Map.unmodifiable({
          for (final e in unplayed.entries)
            e.key: List<PlayingCard>.unmodifiable(e.value),
@@ -77,8 +78,15 @@ final class GameResult {
   final List<ScoreEntry> entries;
   final List<String> finishOrder;
   final Map<String, List<PlayingCard>> leftovers;
-  Outcome get outcome =>
-      Outcome.compare(scores[Team.a]!.totalScore, scores[Team.b]!.totalScore);
+  final Team? surrendered;
+  Outcome get outcome => switch (surrendered) {
+    Team.a => Outcome.teamB,
+    Team.b => Outcome.teamA,
+    null => Outcome.compare(
+      scores[Team.a]!.totalScore,
+      scores[Team.b]!.totalScore,
+    ),
+  };
 }
 
 /// Held privately by the host. Pending points never enter a team total directly.

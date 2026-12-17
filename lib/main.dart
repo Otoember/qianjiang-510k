@@ -10,6 +10,8 @@ import 'edition.dart';
 import 'access/phone_issuer.dart';
 import 'access/host_access.dart';
 import 'local/session.dart';
+import 'mods/card_counter.dart';
+import 'ui/card_counter.dart';
 import 'ui/hall.dart';
 import 'ui/kit.dart';
 import 'ui/lan.dart';
@@ -26,6 +28,7 @@ Future<void> main() async {
   await access?.refresh();
   final session = LocalSession(
     store: SharedPreferencesAsync(),
+    counter: await CardCounterMod.installed(),
     access: access,
     issuer: memberOnly ? null : await localIssuer(),
   );
@@ -246,6 +249,8 @@ class _GameState extends State<_Game> with WidgetsBindingObserver {
                   },
                 ),
               ),
+              if (desktopTable && s.counter != null)
+                SafeArea(child: FloatingCounter(s, key: ObjectKey(s))),
               if (s.paused)
                 if (s.waitingForNetwork) NetworkPause(s) else TablePause(s),
             ],
